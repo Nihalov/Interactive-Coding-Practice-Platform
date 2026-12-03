@@ -3,6 +3,8 @@ package com.nihal.codearena.workspace.service;
 import com.nihal.codearena.common.exception.RequestValidationException;
 import com.nihal.codearena.workspace.dto.WorkspaceElement;
 import com.nihal.codearena.workspace.dto.WorkspaceState;
+import com.nihal.codearena.workspace.dto.WorkspaceHighlight;
+import com.nihal.codearena.workspace.dto.WorkspaceStep;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -78,6 +80,34 @@ public class WorkspaceValidator {
         }
 
         fail(errors);
+        if (state.steps() != null) {
+            if (state.steps().size() > 30) {
+                errors.put("state.steps", "at most 30 recorded steps are allowed");
+                fail(errors);
+            }
+            int totalElements = elements.size();
+            for (int i = 0; i < state.steps().size(); i++) {
+                WorkspaceStep step = state.steps().get(i);
+                String path = "steps[" + i + "]";
+                if (step == null) {
+                    errors.put(path, "must not be null");
+                    continue;
+                }
+                checkRequiredLength(path + ".label", step.label(), 120, errors);
+                totalElements += step.elements() == null ? 0 : step.elements().size();
+                if (totalElements > 5000) {
+                    errors.put("state.steps", "workspace and recorded steps may contain at most 5000 elements in total");
+                    break;
+                }
+                try {
+                    validate(new WorkspaceState(SCHEMA_VERSION, step.elements()));
+                } catch (RequestValidationException e) {
+                    errors.put(path + ".elements", "contains an invalid scene: " + e.getFieldErrors().values().stream().findFirst().orElse("check its elements"));
+                }
+                if (errors.size() >= MAX_ERRORS) break;
+            }
+        }
+        fail(errors);
     }
 
     private void checkArray(String p, WorkspaceElement e, Map<String, String> errors) {
@@ -92,6 +122,25 @@ public class WorkspaceValidator {
         if (values.size() > MAX_ARRAY_VALUES) {
             errors.put(p + ".values", "at most " + MAX_ARRAY_VALUES + " values are allowed");
             return;
+        }
+        if (e.highlights() != null) {
+            if (e.highlights().size() > 100) {
+                errors.put(p + ".highlights", "at most 100 highlights are allowed");
+                return;
+            }
+            for (int i = 0; i < e.highlights().size(); i++) {
+                WorkspaceHighlight h = e.highlights().get(i);
+                String path = p + ".highlights[" + i + "]";
+                if (h == null || h.from() == null || h.to() == null || h.from() < 0
+                        || h.to() < h.from() || h.to() >= values.size()) {
+                    errors.put(path, "must select a range inside the array");
+                } else if (h.tone() == null || !Set.of("compare", "window", "sorted", "result").contains(h.tone())) {
+                    errors.put(path + ".tone", "must be compare, window, sorted or result");
+                } else {
+                    checkOptionalLength(path + ".label", h.label(), 50, errors);
+                }
+                if (errors.size() >= MAX_ERRORS) break;
+            }
         }
         for (int j = 0; j < values.size(); j++) {
             Object v = values.get(j);

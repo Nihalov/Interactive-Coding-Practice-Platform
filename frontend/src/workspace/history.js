@@ -23,13 +23,18 @@ export function historyReducer(state, action) {
     switch (action.type) {
         case 'replace':
             return commit(state, action.elements)
+        case 'document':
+            return commit(state, action.document)
         case 'move-start':
             return { ...state, dragStart: state.present }
-        case 'move':
+        case 'move': {
+            const elements = Array.isArray(state.present) ? state.present : state.present.elements
+            const moved = elements.map((e) => e.id === action.id ? { ...e, x: action.x, y: action.y } : e)
             return {
                 ...state,
-                present: state.present.map((e) => e.id === action.id ? { ...e, x: action.x, y: action.y } : e),
+                present: Array.isArray(state.present) ? moved : { ...state.present, elements: moved },
             }
+        }
         case 'move-end':
             return state.dragStart ? commit(state, state.present, state.dragStart) : state
         case 'undo':

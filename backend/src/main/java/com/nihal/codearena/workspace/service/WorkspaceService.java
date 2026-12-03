@@ -26,7 +26,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class WorkspaceService {
 
-    private static final int MAX_JSON_CHARS = 200_000;
+    private static final int MAX_JSON_CHARS = 2_000_000;
     private static final String STALE_MESSAGE =
             "The workspace was changed elsewhere. Reload it and apply your changes again.";
 

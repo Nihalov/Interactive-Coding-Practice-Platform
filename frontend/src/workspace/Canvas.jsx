@@ -1,7 +1,7 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { InlineValueEditor } from './InlineValueEditor'
+import { HIGHLIGHTS } from './document'
 import {
-    CANVAS_H,
-    CANVAS_W,
     CELL_H,
     CELL_W,
     NOTE_LINE_H,
@@ -16,7 +16,7 @@ function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value))
 }
 
-function ArrayShape({ element, box }) {
+function ArrayShape({ element, box, onEdit, readOnly }) {
     const values = element.values ?? []
     return (
         <>
@@ -37,8 +37,12 @@ function ArrayShape({ element, box }) {
             {values.map((value, i) => {
                 const left = box.x + i * CELL_W
                 return (
-                    <g key={i}>
-                        <rect className="ws-shape" x={left} y={box.y} width={CELL_W} height={CELL_H} />
+                    <g key={i} role={readOnly ? undefined : 'button'} tabIndex={readOnly ? undefined : 0}
+                        aria-label={`${element.name || 'Array'} cell ${i}: ${String(value)}${readOnly ? '' : '. Edit value'}`}
+                        onDoubleClick={(event) => { event.stopPropagation(); if (!readOnly) onEdit(i) }}
+                        onKeyDown={(event) => { if (event.key === 'Enter' && !readOnly) { event.preventDefault(); event.stopPropagation(); onEdit(i) } }}>
+                        <title>{`${String(value)}${(element.highlights ?? []).filter((h) => i >= h.from && i <= h.to).map((h) => ` · ${h.label || HIGHLIGHTS[h.tone]}`).join('')}`}</title>
+                        <rect className={`ws-shape ${(element.highlights ?? []).filter((h) => i >= h.from && i <= h.to).map((h) => `ws-highlight-${h.tone}`).at(-1) || ''}`} x={left} y={box.y} width={CELL_W} height={CELL_H} />
                         <text
                             className="ws-value"
                             x={left + CELL_W / 2}
@@ -54,6 +58,7 @@ function ArrayShape({ element, box }) {
                     </g>
                 )
             })}
+            {(element.highlights ?? []).map((h, i) => <text key={i} className={`ws-range-label ws-tone-${h.tone}`} x={box.x + h.from * CELL_W + 4} y={box.y + CELL_H + 33 + i * 16}>{shorten(h.label || HIGHLIGHTS[h.tone], 40)}</text>)}
             {element.name && (
                 <text
                     className="ws-name"
@@ -163,10 +168,36 @@ function ArrowShape({ element, boxes }) {
     )
 }
 
-export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, onMoveEnd }) {
+export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, onMoveEnd, onApply, onPointerShift, readOnly = false }) {
     const svgRef = useRef(null)
     const dragRef = useRef(null)
+    const [editing, setEditing] = useState(null)
+    const [view, setView] = useState({ x: 0, y: 0, zoom: 1 })
+    const [screen, setScreen] = useState({ width: 900, height: 480 })
     const boxes = useMemo(() => computeLayout(elements), [elements])
+    const pointer = elements.find((element) => element.id === selectedId && element.type === 'POINTER' && element.targetElementId)
+    const pointerArray = pointer && elements.find((element) => element.id === pointer.targetElementId && element.type === 'ARRAY')
+    const edited = editing && elements.find((e) => e.id === editing.id)
+    useEffect(() => {
+        const observer = new ResizeObserver(([entry]) => setScreen({ width: Math.max(1, entry.contentRect.width), height: Math.max(1, entry.contentRect.height) }))
+        observer.observe(svgRef.current)
+        return () => observer.disconnect()
+    }, [])
+    function zoomBy(factor) {
+        setView((old) => {
+            const zoom = clamp(old.zoom * factor, 0.03, 3)
+            return { x: old.x + screen.width / old.zoom / 2 - screen.width / zoom / 2, y: old.y + screen.height / old.zoom / 2 - screen.height / zoom / 2, zoom }
+        })
+    }
+    function fit() {
+        if (!boxes.size) { setView({ x: 0, y: 0, zoom: 1 }); return }
+        const list = [...boxes.values()]
+        const x = Math.min(...list.map((b) => b.x)) - 100
+        const y = Math.min(...list.map((b) => b.y)) - 70
+        const width = Math.max(...list.map((b) => b.x + b.w)) - x + 70
+        const height = Math.max(...list.map((b) => b.y + b.h)) - y + 120
+        setView({ x, y, zoom: clamp(Math.min(screen.width / width, screen.height / height), 0.03, 2) })
+    }
 
     // Arrows go underneath, pointers on top. filter() makes a copy, so sort() never touches the state.
     const ordered = useMemo(
@@ -187,6 +218,7 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
     }
 
     function startDrag(event, element, box) {
+        if (readOnly || editing) return
         if (event.button !== 0) return
         event.stopPropagation()
         onSelect(element.id)
@@ -194,34 +226,57 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
             return
         }
         const point = toCanvasPoint(event)
-        onMoveStart()
-        dragRef.current = { id: element.id, offsetX: point.x - element.x, offsetY: point.y - element.y }
-        svgRef.current.setPointerCapture(event.pointerId)
+        dragRef.current = { id: element.id, offsetX: point.x - element.x, offsetY: point.y - element.y, startX: event.clientX, startY: event.clientY, started: false }
     }
 
     function handleMove(event) {
         const drag = dragRef.current
         if (!drag) return
+        if (drag.pan) {
+            setView({ ...drag.view, x: drag.view.x - (event.clientX - drag.x) / drag.view.zoom, y: drag.view.y - (event.clientY - drag.y) / drag.view.zoom })
+            return
+        }
+        if (!drag.started) {
+            if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3) return
+            drag.started = true
+            onMoveStart()
+            svgRef.current.setPointerCapture(event.pointerId)
+        }
         const point = toCanvasPoint(event)
         onMove(
             drag.id,
-            clamp(Math.round(point.x - drag.offsetX), 0, CANVAS_W - 40),
-            clamp(Math.round(point.y - drag.offsetY), 0, CANVAS_H - 40),
+            clamp(Math.round(point.x - drag.offsetX), -100000, 100000),
+            clamp(Math.round(point.y - drag.offsetY), -100000, 100000),
         )
     }
 
     function endDrag() {
         if (!dragRef.current) return
+        const moved = dragRef.current.started
         dragRef.current = null
-        onMoveEnd()
+        if (moved) onMoveEnd()
     }
 
     return (
+        <div className="ws-canvas">
+        <div className="ws-view-controls" aria-label="Canvas view controls">
+            {pointer && pointerArray ? <div className="ws-pointer-controls" role="group" aria-label="Selected pointer controls">
+                <span className="ws-pointer-position" title={`${pointer.name}: index ${pointer.index}`}>{pointer.name}: index {pointer.index}</span>
+                <button className="secondary" type="button" aria-label="Move pointer left" disabled={readOnly || pointer.index <= 0} onClick={() => onPointerShift(-1)}>←</button>
+                <button className="secondary" type="button" aria-label="Move pointer right" disabled={readOnly || pointer.index >= pointerArray.values.length - 1} onClick={() => onPointerShift(1)}>→</button>
+                <span className="ws-pointer-shortcut">or use ← / → keys</span>
+            </div> : <span className="ws-pan-hint">Drag empty space to pan</span>}
+            <div className="ws-zoom-controls">
+            <button className="secondary" type="button" onClick={() => zoomBy(1 / 1.2)} aria-label="Zoom out">−</button>
+            <output aria-label="Canvas zoom">{Math.round(view.zoom * 100)}%</output>
+            <button className="secondary" type="button" onClick={() => zoomBy(1.2)} aria-label="Zoom in">+</button>
+            <button className="secondary" type="button" onClick={fit}>Fit to screen</button>
+            </div>
+        </div>
         <svg
             ref={svgRef}
             className="ws-svg"
-            width={CANVAS_W}
-            height={CANVAS_H}
+            viewBox={`${view.x} ${view.y} ${screen.width / view.zoom} ${screen.height / view.zoom}`}
             aria-label="Dry-run workspace"
             onPointerMove={handleMove}
             onPointerUp={endDrag}
@@ -257,13 +312,13 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
             </defs>
 
             {/* Clicking the empty background clears the selection */}
-            <rect width={CANVAS_W} height={CANVAS_H} fill="url(#ws-grid)" onPointerDown={() => onSelect(null)} />
+            <rect x={view.x} y={view.y} width={screen.width / view.zoom} height={screen.height / view.zoom} fill="url(#ws-grid)" onPointerDown={(event) => {
+                if (event.button !== 0 || editing) return
+                onSelect(null)
+                dragRef.current = { pan: true, view, x: event.clientX, y: event.clientY }
+                svgRef.current.setPointerCapture(event.pointerId)
+            }} />
 
-            {elements.length === 0 && (
-                <text className="ws-hint" x={60} y={80}>
-                    Empty workspace. Use the buttons above to add arrays, pointers, variables and notes.
-                </text>
-            )}
 
             {ordered.map((element) => {
                 const box = boxes.get(element.id)
@@ -276,8 +331,10 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
                 if (element.id === selectedId) classes.push('selected')
 
                 return (
-                    <g key={element.id} className={classes.join(' ')} onPointerDown={(e) => startDrag(e, element, box)}>
-                        {element.type === 'ARRAY' && <ArrayShape element={element} box={box} />}
+                    <g key={element.id} className={classes.join(' ')} onPointerDown={(e) => startDrag(e, element, box)}
+                        onClick={() => onSelect(element.id)}
+                        onDoubleClick={() => { if (!readOnly && ['VARIABLE', 'TEXT'].includes(element.type)) setEditing({ id: element.id }) }}>
+                        {element.type === 'ARRAY' && <ArrayShape element={element} box={box} readOnly={readOnly} onEdit={(index) => setEditing({ id: element.id, index })} />}
                         {element.type === 'VARIABLE' && <VariableShape element={element} box={box} />}
                         {element.type === 'TEXT' && <NoteShape box={box} />}
                         {element.type === 'POINTER' && <PointerShape element={element} box={box} />}
@@ -286,5 +343,10 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
                 )
             })}
         </svg>
+        {elements.length === 0 && <div className="ws-empty-guide"><strong>Empty workspace</strong><span>Add an array, pointer, variable, or note using the toolbar. Try an algorithm template to start with a ready-made layout.</span></div>}
+        {edited && !readOnly && <InlineValueEditor key={`${edited.id}:${editing.index}`} element={edited} index={editing.index}
+            position={{ left: clamp((boxes.get(edited.id).x + (edited.type === 'ARRAY' ? editing.index * CELL_W : 0) - view.x) * view.zoom, 8, Math.max(8, screen.width - 300)), top: clamp((boxes.get(edited.id).y + boxes.get(edited.id).h - view.y) * view.zoom + 55, 50, Math.max(50, screen.height - 160)) }}
+            onApply={onApply} onClose={() => setEditing(null)} />}
+        </div>
     )
 }

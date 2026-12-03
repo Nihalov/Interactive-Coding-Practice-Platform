@@ -3,6 +3,9 @@ package com.nihal.codearena.workspace.service;
 import com.nihal.codearena.common.exception.RequestValidationException;
 import com.nihal.codearena.workspace.dto.WorkspaceElement;
 import com.nihal.codearena.workspace.dto.WorkspaceState;
+import com.nihal.codearena.workspace.dto.WorkspaceHighlight;
+import com.nihal.codearena.workspace.dto.WorkspaceStep;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -151,6 +154,49 @@ class WorkspaceValidatorTest {
 
     private void assertValid(WorkspaceElement... elements) {
         assertDoesNotThrow(() -> validator.validate(new WorkspaceState(1, List.of(elements))));
+    }
+
+    @Test
+    void oldSavedJsonAndNewRecordedStepsRoundTripWithoutLosingHighlights() {
+        var mapper = JsonMapper.builder().build();
+        var old = mapper.readValue("{\"schemaVersion\":1,\"elements\":[]}", WorkspaceState.class);
+        assertDoesNotThrow(() -> validator.validate(old));
+        assertNull(old.steps());
+        var highlighted = highlighted(List.of(new WorkspaceHighlight(0, 1, "window", "Active window")));
+        var state = new WorkspaceState(1, List.of(highlighted), List.of(new WorkspaceStep("Compare the window", List.of(highlighted))));
+        assertDoesNotThrow(() -> validator.validate(state));
+        var restored = mapper.readValue(mapper.writeValueAsString(state), WorkspaceState.class);
+        assertEquals("Active window", restored.steps().getFirst().elements().getFirst().highlights().getFirst().label());
+        assertEquals(state.elements(), restored.elements());
+    }
+
+    @Test
+    void recordedStepsMustBeBoundedAndContainIndependentlyValidScenes() {
+        assertField(new WorkspaceState(1, List.of(), Collections.nCopies(31, new WorkspaceStep("Step", List.of()))), "state.steps");
+        assertField(new WorkspaceState(1, List.of(), List.of(new WorkspaceStep(" ", List.of()))), "steps[0].label");
+        assertField(new WorkspaceState(1, List.of(), List.of(new WorkspaceStep("x".repeat(121), List.of()))), "steps[0].label");
+        assertField(new WorkspaceState(1, List.of(), Collections.singletonList(null)), "steps[0]");
+        assertField(new WorkspaceState(1, List.of(), List.of(new WorkspaceStep("Missing elements", null))), "steps[0].elements");
+        assertField(new WorkspaceState(1, List.of(), List.of(new WorkspaceStep("Dangling pointer", List.of(pointer("p", "missing", 0))))), "steps[0].elements");
+        var largeScene = IntStream.range(0, 500).mapToObj(i -> note("note-" + i, 0.0, 0.0, "ok")).toList();
+        assertField(new WorkspaceState(1, largeScene, Collections.nCopies(10, new WorkspaceStep("Large", largeScene))), "state.steps");
+    }
+
+    @Test
+    void highlightsMustHaveValidRangesStylesLabelsAndCount() {
+        assertValid(highlighted(List.of(new WorkspaceHighlight(0, 2, "result", "Result"))));
+        for (var range : List.of(new WorkspaceHighlight(-1, 1, "window", null), new WorkspaceHighlight(1, 0, "window", null), new WorkspaceHighlight(0, 3, "window", null))) {
+            assertInvalid("elements[0].highlights[0]", highlighted(List.of(range)));
+        }
+        assertInvalid("elements[0].highlights[0]", highlighted(Collections.singletonList(null)));
+        assertInvalid("elements[0].highlights[0].tone", highlighted(List.of(new WorkspaceHighlight(0, 1, "unknown", null))));
+        assertInvalid("elements[0].highlights[0].label", highlighted(List.of(new WorkspaceHighlight(0, 1, "compare", "x".repeat(51)))));
+        assertInvalid("elements[0].highlights", highlighted(Collections.nCopies(101, new WorkspaceHighlight(0, 1, "sorted", null))));
+        assertField(new WorkspaceState(1, List.of(), List.of(new WorkspaceStep("Invalid highlight", List.of(highlighted(List.of(new WorkspaceHighlight(0, 9, "window", null))))))), "steps[0].elements");
+    }
+
+    private static WorkspaceElement highlighted(List<WorkspaceHighlight> highlights) {
+        return new WorkspaceElement("arr", "ARRAY", 140.0, 140.0, "nums", List.of(2, 4, 7), null, null, null, null, null, null, null, highlights);
     }
 
     private void assertInvalid(String field, WorkspaceElement... elements) {

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { parseArrayValues } from './editing'
+import { ArrayHighlights } from './ArrayHighlights'
+import { useDraftGuard } from '../hooks/useDraftGuard'
 
 export function ElementEditor({ element, elements, onApply, onDelete }) {
     const [draft, setDraft] = useState(() => ({
@@ -7,6 +9,9 @@ export function ElementEditor({ element, elements, onApply, onDelete }) {
         arrayText: JSON.stringify(element.values ?? []),
     }))
     const [error, setError] = useState(null)
+    const originalDraft = { ...element, arrayText: JSON.stringify(element.values ?? []) }
+    const dirty = JSON.stringify(draft) !== JSON.stringify(originalDraft)
+    useDraftGuard(dirty)
     const arrays = elements.filter((e) => e.type === 'ARRAY' && e.values.length > 0)
     const targets = elements.filter((e) => e.type !== 'ARROW')
     const target = arrays.find((e) => e.id === draft.targetElementId)
@@ -109,6 +114,8 @@ export function ElementEditor({ element, elements, onApply, onDelete }) {
             )}
             {error && <p className="error" role="alert">{error}</p>}
             <button type="submit">Apply changes</button>
+            <p className="hint">Applied edits autosave. Double-click a cell or value on the canvas for quick editing.</p>
+            {element.type === 'ARRAY' && <ArrayHighlights element={element} onApply={onApply} disabled={dirty} />}
             <button type="button" className="secondary ws-delete" onClick={onDelete}>Delete element</button>
             <p className="hint">Deleting an element removes its connecting arrows and detaches its pointers. Undo restores them.</p>
         </form>

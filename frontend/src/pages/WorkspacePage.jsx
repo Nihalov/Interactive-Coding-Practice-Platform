@@ -1,269 +1,154 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import { useCallback, useEffect, useReducer, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { describeError } from '../api/errors'
 import { problemsApi } from '../api/problems'
 import { workspaceApi } from '../api/workspace'
+import { useAuth } from '../auth/useAuth'
 import { Canvas } from '../workspace/Canvas'
 import { ElementEditor } from '../workspace/ElementEditor'
 import { deleteElement, updateElement } from '../workspace/editing'
 import { createHistory, historyReducer } from '../workspace/history'
 import { MAX_ELEMENTS, createElement } from '../workspace/model'
+import { createTemplate, movePointer, normalizeDocument, TEMPLATES, HIGHLIGHTS } from '../workspace/document'
+import { useWorkspaceSave } from '../hooks/useWorkspaceSave'
 import { useDraftGuard } from '../hooks/useDraftGuard'
 import { ConfirmDialog } from '../components/admin/ConfirmDialog'
 import { Icon } from '../components/admin/Icon'
 import { PageHeading } from '../components/practice/PracticeUI'
 import { ProblemStartNotice } from '../components/practice/ProblemStartNotice'
+import { Toast } from '../components/Toast'
+import '../workspace/workspace.css'
 
 function WorkspaceEditor({ slug, problem, workspace, onReload }) {
-    const initialElements = workspace.state?.elements ?? []
-
-    const [history, dispatch] = useReducer(historyReducer, initialElements, createHistory)
-    const elements = history.present
-    const [version, setVersion] = useState(workspace.version) // null until the first save
-    const [savedJson, setSavedJson] = useState(() => JSON.stringify(initialElements))
+    const { user } = useAuth()
+    const [history, dispatch] = useReducer(historyReducer, workspace.state, (state) => createHistory(normalizeDocument(state)))
+    const doc = history.present
     const [selectedId, setSelectedId] = useState(null)
-    const [saving, setSaving] = useState(false)
-    const [savedAt, setSavedAt] = useState(null)
-    const [conflict, setConflict] = useState(false)
-    const [saveError, setSaveError] = useState(null)
+    const elements = doc.elements
     const [discarding, setDiscarding] = useState(false)
-
-    const dirty = useMemo(() => JSON.stringify(elements) !== savedJson, [elements, savedJson])
-    const full = elements.length >= MAX_ELEMENTS
+    const [actionError, setActionError] = useState(null)
+    const [toast, setToast] = useState(null)
+    const dismissToast = useCallback(() => setToast(null), [])
+    const persistence = useWorkspaceSave({ userId: user.id, slug, workspace, document: doc, dragging: history.dragStart !== null })
+    const { dirty, saving, conflict, error: saveError, recovery } = persistence
     useDraftGuard(dirty || saving)
     const selected = elements.find((e) => e.id === selectedId)
-    const canConnect = elements.filter((e) => e.type !== 'ARROW').length >= 2
-
+    const editing = !recovery
+    const full = elements.length >= MAX_ELEMENTS
+    const commit = useCallback((document) => dispatch({ type: 'document', document }), [])
+    const replaceElements = useCallback((next) => commit({ ...doc, elements: next }), [commit, doc])
     const removeSelected = useCallback(() => {
-        if (!selectedId) return
-        dispatch({ type: 'replace', elements: deleteElement(elements, selectedId) })
+        if (!selectedId || !editing) return
+        replaceElements(deleteElement(doc.elements, selectedId))
         setSelectedId(null)
-    }, [elements, selectedId])
+    }, [selectedId, editing, replaceElements, doc.elements])
+    const shiftPointer = useCallback((delta) => {
+        if (editing && selectedId) replaceElements(movePointer(doc.elements, selectedId, delta))
+    }, [editing, selectedId, replaceElements, doc.elements])
 
     useEffect(() => {
         function onKeyDown(event) {
-            if (event.target instanceof HTMLElement &&
-                (event.target.closest('input, textarea, select') || event.target.isContentEditable)) return
+            if (event.target instanceof HTMLElement && (event.target.closest('input, textarea, select, dialog') || event.target.isContentEditable)) return
+            if (!editing) return
             const key = event.key.toLowerCase()
             if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
                 event.preventDefault()
                 dispatch({ type: key === 'y' || event.shiftKey ? 'redo' : 'undo' })
             } else if ((key === 'delete' || key === 'backspace') && selectedId) {
-                event.preventDefault()
-                removeSelected()
+                event.preventDefault(); removeSelected()
+            } else if (selected?.type === 'POINTER' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                event.preventDefault(); shiftPointer(event.key === 'ArrowLeft' ? -1 : 1)
             }
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [selectedId, removeSelected])
-
-    const save = useCallback(
-        async (versionOverride) => {
-            if (saving) return
-            const expectedVersion = versionOverride === undefined ? version : versionOverride
-            const sent = elements // what we send is what we mark as saved, even if the user keeps editing meanwhile
-
-            setSaving(true)
-            setSaveError(null)
-            setConflict(false)
-            try {
-                const saved = await workspaceApi.save(slug, expectedVersion, sent)
-                setVersion(saved.version)
-                setSavedJson(JSON.stringify(sent))
-                setSavedAt(new Date())
-            } catch (err) {
-                if (err instanceof ApiError && err.status === 409) {
-                    setConflict(true)
-                } else {
-                    setSaveError({
-                        message: describeError(err),
-                        fieldErrors: err instanceof ApiError ? err.fieldErrors : {},
-                    })
-                }
-            } finally {
-                setSaving(false)
-            }
-        },
-        [saving, version, elements, slug],
-    )
-
-    // Ctrl+S (Cmd+S on a Mac) saves instead of opening the browser's save dialog
+    }, [editing, selected, selectedId, removeSelected, shiftPointer])
     useEffect(() => {
         function onKeyDown(event) {
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
                 event.preventDefault()
-                if (dirty) save()
+                if (dirty && !conflict && !history.dragStart) persistence.save()
             }
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [dirty, save])
+    }, [dirty, conflict, history.dragStart, persistence])
 
-    const handleMove = useCallback((id, x, y) => {
-        dispatch({ type: 'move', id, x, y })
-    }, [])
-
-    function handleAdd(type) {
-        if (full) return
-        const element = createElement(type, elements)
-        dispatch({ type: 'replace', elements: [...elements, element] })
-        setSelectedId(element.id)
+    function add(type) {
+        if (full || !editing) return
+        const element = createElement(type, doc.elements)
+        replaceElements([...doc.elements, element]); setSelectedId(element.id)
     }
-
-    function handleDiscard() {
-        setDiscarding(true)
-    }
-
-    // "Overwrite with mine": read the current version, then save on top of it
-    async function handleOverwrite() {
+    function addTemplate(kind) {
         try {
-            const latest = await workspaceApi.get(slug)
-            await save(latest.version)
-        } catch (err) {
-            setSaveError({ message: describeError(err), fieldErrors: {} })
-        }
+            const next = createTemplate(kind, doc.elements)
+            replaceElements(next); setSelectedId(next[doc.elements.length].id); setActionError(null)
+            setToast((current) => ({ id: (current?.id ?? 0) + 1, message: `${TEMPLATES[kind]} template added` }))
+        } catch (err) { setToast(null); setActionError(err.message) }
     }
+    function reloadSaved() { persistence.discardRecovery(); onReload() }
+    let status = 'Autosave is on'
+    if (recovery) status = 'Recovered draft available'
+    else if (saving) status = 'Saving…'
+    else if (conflict) status = 'Save conflict — review below'
+    else if (saveError) status = persistence.localError ? 'Save failed — keep this page open' : 'Save failed — draft kept on this device'
+    else if (dirty) status = 'Changes waiting to save'
+    else if (persistence.savedAt) status = 'Canvas saved at ' + persistence.savedAt.toLocaleTimeString()
+    else if (workspace.version !== null) status = 'Canvas saved · autosave is on'
 
-    let status = 'New workspace'
-    if (saving) status = 'Saving…'
-    else if (dirty) status = 'Unsaved changes'
-    else if (savedAt) status = `Saved at ${savedAt.toLocaleTimeString()}`
-    else if (version !== null) status = 'All changes saved'
-
-    return (
-        <div className="practice-page learner-workspace">
-            <nav className="practice-breadcrumb" aria-label="Breadcrumb"><Link to={`/problems/${slug}`}>{problem.title}</Link><span>/</span><span>Workspace</span></nav>
-            <PageHeading eyebrow="Give your ideas room" title="Dry-run workspace" description="Trace an array, move a pointer, or leave yourself a note. Save your thinking for later."><Link className="button-link secondary" to={`/problems/${slug}`}><Icon name="code" size={16} />Back to editor</Link></PageHeading>
-            <ProblemStartNotice slug={slug} />
-
-            <div className="ws-toolbar">
-                <button className="secondary" onClick={() => handleAdd('ARRAY')} disabled={full}>
-                    + Array
-                </button>
-                <button className="secondary" onClick={() => handleAdd('POINTER')} disabled={full}>
-                    + Pointer
-                </button>
-                <button className="secondary" onClick={() => handleAdd('VARIABLE')} disabled={full}>
-                    + Variable
-                </button>
-                <button className="secondary" onClick={() => handleAdd('TEXT')} disabled={full}>
-                    + Note
-                </button>
-                <button className="secondary" onClick={() => handleAdd('ARROW')} disabled={full || !canConnect}
-                    title="Connect two elements; choose endpoints in the editor">
-                    + Arrow
-                </button>
-                <button className="secondary" onClick={() => dispatch({ type: 'undo' })}
-                    disabled={!history.past.length} title="Ctrl/Cmd+Z">Undo</button>
-                <button className="secondary" onClick={() => dispatch({ type: 'redo' })}
-                    disabled={!history.future.length} title="Ctrl/Cmd+Shift+Z or Ctrl+Y">Redo</button>
-                <div className="spacer" />
-                <span className="muted ws-status">{status}</span>
-                <button className="secondary" onClick={handleDiscard} disabled={!dirty || saving}>
-                    Discard changes
-                </button>
-                {/* () => save(): passing save directly would hand it the click event as the version */}
-                <button onClick={() => save()} disabled={!dirty || saving}>
-                    {saving ? 'Saving…' : 'Save'}
-                </button>
-            </div>
-
-            {conflict && (
-                <div className="banner warn">
-                    <strong>This workspace was changed somewhere else</strong> (for example in another tab), so your save was
-                    not applied.
-                    <div className="banner-actions">
-                        <button className="secondary" onClick={onReload}>
-                            Discard mine and load the latest
-                        </button>
-                        <button className="secondary" onClick={handleOverwrite}>
-                            Overwrite with my version
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {saveError && (
-                <div className="banner problem">
-                    <strong>{saveError.message}</strong>
-                    {Object.entries(saveError.fieldErrors)
-                        .slice(0, 8)
-                        .map(([field, message]) => (
-                            <div key={field}>
-                                <code>{field}</code>: {message}
-                            </div>
-                        ))}
-                </div>
-            )}
-
-            <p className="hint">Add an element, then select it to edit. Drag to move. Use Save to keep your workspace.</p>
-            {full && <p className="hint">Workspace limit reached ({MAX_ELEMENTS} elements). Delete an element to add another.</p>}
-            <label className="ws-selection">Selected element
-                <select aria-label="Selected element" value={selected?.id ?? ''} onChange={(e) => setSelectedId(e.target.value || null)}>
-                    <option value="">Select on the canvas or choose here</option>
-                    {elements.map((e) => <option key={e.id} value={e.id}>{e.type.toLowerCase()}: {e.name || e.id}</option>)}
-                </select>
-            </label>
-            <div className="ws-layout">
-                <div className="ws-scroll">
-                    <Canvas elements={elements} selectedId={selectedId} onSelect={setSelectedId} onMove={handleMove}
-                        onMoveStart={() => dispatch({ type: 'move-start' })}
-                        onMoveEnd={() => dispatch({ type: 'move-end' })} />
-                </div>
-                {selected ? (
-                    <ElementEditor key={JSON.stringify(selected)} element={selected} elements={elements}
-                        onApply={(updated) => dispatch({ type: 'replace', elements: updateElement(elements, updated) })}
-                        onDelete={removeSelected} />
-                ) : <aside className="panel ws-inspector"><p className="muted">Select an element to edit its contents or connections.</p></aside>}
-            </div>
-            {discarding && <ConfirmDialog title="Discard workspace changes?" confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setDiscarding(false)} onConfirm={onReload}><p>This reloads the last saved workspace. Your unsaved changes will be lost.</p></ConfirmDialog>}
+    return <div className="practice-page learner-workspace">
+        {toast && <Toast key={toast.id} message={toast.message} onDismiss={dismissToast} />}
+        <nav className="practice-breadcrumb" aria-label="Breadcrumb"><Link to={'/problems/' + slug}>{problem.title}</Link><span>/</span><span>Workspace</span></nav>
+        <PageHeading eyebrow="Give your ideas room" title="Dry-run workspace" description="Sketch your approach, trace your pointers, and pick up where you left off."><Link className="button-link secondary" to={'/problems/' + slug}><Icon name="code" size={16} />Back to editor</Link></PageHeading>
+        <ProblemStartNotice slug={slug} />
+        <div className="ws-toolbar">
+            {[['ARRAY', 'Array'], ['POINTER', 'Pointer'], ['VARIABLE', 'Variable'], ['TEXT', 'Note'], ['ARROW', 'Arrow']].map(([type, title]) => <button key={type} className="secondary" disabled={!editing || full || type === 'ARROW' && elements.filter((e) => e.type !== 'ARROW').length < 2} onClick={() => add(type)}>+ {title}</button>)}
+            <button className="secondary" disabled={!editing || !history.past.length} onClick={() => dispatch({ type: 'undo' })}>Undo</button>
+            <button className="secondary" disabled={!editing || !history.future.length} onClick={() => dispatch({ type: 'redo' })}>Redo</button>
+            <div className="spacer" /><span className="muted ws-status" role="status">{status}</span>
+            <button className="secondary" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>Discard changes</button>
+            <button disabled={!dirty || saving || conflict || !!recovery || !!history.dragStart} onClick={() => persistence.save()}>{saving ? 'Saving…' : 'Save now'}</button>
         </div>
-    )
+        {recovery && <div className="banner warn"><strong>Unsaved work was recovered on this device.</strong><p>Restore your canvas, or keep the version saved on the server.</p><div className="banner-actions"><button onClick={() => { const recovered = persistence.restoreRecovery(); if (recovered) commit(recovered) }}>Restore draft</button><button className="secondary" onClick={persistence.discardRecovery}>Keep server version</button></div></div>}
+        {conflict && <div className="banner warn" role="alert"><strong>This workspace was changed somewhere else.</strong><p>Autosave is paused. Your draft is kept on this device.</p><div className="banner-actions"><button className="secondary" onClick={() => setDiscarding(true)}>Discard mine and load latest</button><button className="secondary" disabled={saving} onClick={persistence.overwrite}>Overwrite with my version</button></div></div>}
+        {saveError && <div className="banner problem" role="alert"><strong>{saveError.message}</strong>{Object.entries(saveError.fieldErrors).slice(0, 5).map(([field, message]) => <p key={field}>{field}: {message}</p>)}<button className="secondary" disabled={saving} onClick={() => persistence.save()}>Retry save</button></div>}
+        {persistence.localError && <p className="error" role="alert">Local recovery storage is unavailable. Keep this page open until the canvas has saved to the server.</p>}
+        <div className="ws-workspace-help"><p className="hint">Double-click a cell, variable, or note to edit. Drag elements to move; drag empty space to pan. Applied changes autosave.</p><div className="ws-highlight-legend" aria-label="Highlight legend">{Object.entries(HIGHLIGHTS).map(([tone, label]) => <span key={tone} className={'ws-legend-' + tone}>{label}</span>)}</div></div>
+        {full && <p className="hint">Workspace limit reached ({MAX_ELEMENTS} elements).</p>}
+        <div className="ws-selection-row"><label className="ws-selection">Selected element<select aria-label="Selected element" value={selected?.id ?? ''} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">Select on the canvas</option>{elements.map((e) => <option key={e.id} value={e.id}>{e.type.toLowerCase()}: {e.name || e.id}</option>)}</select></label>
+        </div>
+        <div className="ws-layout">
+            <div className="ws-scroll"><Canvas elements={elements} selectedId={selectedId} onSelect={setSelectedId} readOnly={!editing} onPointerShift={shiftPointer} onApply={(updated) => replaceElements(updateElement(doc.elements, updated))} onMove={(id, x, y) => dispatch({ type: 'move', id, x, y })} onMoveStart={() => dispatch({ type: 'move-start' })} onMoveEnd={() => dispatch({ type: 'move-end' })} /></div>
+            <div className="ws-sidebar">
+                <section className="ws-templates" aria-label="Algorithm templates">
+                    <div className="ws-templates-heading"><span>Start with a template</span><small>Add a layout to your canvas</small></div>
+                    <div className="ws-template-options">{Object.entries(TEMPLATES).map(([kind, label]) => <button key={kind} type="button" className="ws-template-option" aria-label={`Add ${label} template`} title={kind === 'two-pointers' ? 'Compare from both ends' : kind === 'sliding-window' ? 'Track a moving range' : 'Narrow the search space'} disabled={!editing} onClick={() => addTemplate(kind)}>
+                        <span className="ws-template-icon"><Icon name={kind === 'two-pointers' ? 'code' : kind === 'sliding-window' ? 'layers' : 'search'} size={16} /></span>
+                        <span><strong>{label}</strong></span><Icon name="plus" size={14} />
+                    </button>)}</div>
+                    {actionError && <p className="error" role="alert">{actionError}</p>}
+                </section>
+            {selected && editing ? <ElementEditor key={JSON.stringify(selected)} element={selected} elements={doc.elements} onApply={(updated) => replaceElements(updateElement(doc.elements, updated))} onDelete={removeSelected} /> : <aside className="panel ws-inspector"><h2>Make it your own</h2><p className="muted">Select an element to edit its details. Double-click a value for a quick edit, or add a template to start tracing.</p></aside>}
+            </div>
+        </div>
+        {discarding && <ConfirmDialog title="Discard workspace changes?" confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setDiscarding(false)} onConfirm={reloadSaved}><p>This clears the local draft and reloads the latest saved canvas.</p></ConfirmDialog>}
+    </div>
 }
 
 export function WorkspacePage() {
     const { slug } = useParams()
     const [loadKey, setLoadKey] = useState(0)
     const [loaded, setLoaded] = useState({ key: null, problem: null, workspace: null, error: null })
-    const requestKey = `${slug}:${loadKey}`
-
+    const requestKey = slug + ':' + loadKey
     useEffect(() => {
         let cancelled = false
         Promise.all([problemsApi.get(slug), workspaceApi.get(slug)])
-            .then(([problem, workspace]) => {
-                if (!cancelled) setLoaded({ key: requestKey, problem, workspace, error: null })
-            })
-            .catch((err) => {
-                if (!cancelled) setLoaded({ key: requestKey, problem: null, workspace: null, error: err })
-            })
-        return () => {
-            cancelled = true
-        }
-    }, [slug, loadKey, requestKey])
-
-    if (loaded.key !== requestKey) {
-        return <p className="muted">Loading…</p>
-    }
-
-    if (loaded.error) {
-        const notFound = loaded.error instanceof ApiError && loaded.error.status === 404
-        return (
-            <div className="narrow">
-                <p className="error">{notFound ? 'Problem not found.' : describeError(loaded.error)}</p>
-                <Link to="/problems">Back to problems</Link>
-            </div>
-        )
-    }
-
-    // Changing the key remounts the editor, which is how "reload" resets all of its state
-    return (
-        <WorkspaceEditor
-            key={requestKey}
-            slug={slug}
-            problem={loaded.problem}
-            workspace={loaded.workspace}
-            onReload={() => setLoadKey((k) => k + 1)}
-        />
-    )
+            .then(([problem, workspace]) => { if (!cancelled) setLoaded({ key: requestKey, problem, workspace, error: null }) })
+            .catch((error) => { if (!cancelled) setLoaded({ key: requestKey, error }) })
+        return () => { cancelled = true }
+    }, [slug, requestKey])
+    if (loaded.key !== requestKey) return <p className="muted" role="status">Loading workspace…</p>
+    if (loaded.error) return <div className="narrow"><p className="error">{loaded.error instanceof ApiError && loaded.error.status === 404 ? 'Problem not found.' : describeError(loaded.error)}</p><button className="secondary" onClick={() => setLoadKey((key) => key + 1)}>Retry workspace</button><Link to="/problems">Back to problems</Link></div>
+    return <WorkspaceEditor key={requestKey} slug={slug} problem={loaded.problem} workspace={loaded.workspace} onReload={() => setLoadKey((key) => key + 1)} />
 }

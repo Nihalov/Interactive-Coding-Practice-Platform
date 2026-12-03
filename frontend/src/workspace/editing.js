@@ -27,6 +27,9 @@ export function updateElement(elements, updated) {
     const boxes = computeLayout(elements)
     return elements.map((e) => {
         if (e.id === updated.id) {
+            if (updated.type === 'ARRAY' && updated.highlights) {
+                updated = { ...updated, highlights: updated.highlights.filter((h) => h.from < updated.values.length).map((h) => ({ ...h, to: Math.min(h.to, updated.values.length - 1) })) }
+            }
             return e.type === 'POINTER' && e.targetElementId && !updated.targetElementId
                 ? { ...updated, x: boxes.get(e.id)?.x ?? updated.x, y: boxes.get(e.id)?.y ?? updated.y }
                 : updated

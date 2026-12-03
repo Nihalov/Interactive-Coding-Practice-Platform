@@ -20,5 +20,13 @@ public record WorkspaceElement(
         Integer index,
         String fromElementId,
         String toElementId,
-        String label
-) {}
+        String label,
+        List<WorkspaceHighlight> highlights
+) {
+    public WorkspaceElement(String id, String type, Double x, Double y, String name, List<Object> values,
+                            String value, String text, String targetElementId, Integer index,
+                            String fromElementId, String toElementId, String label) {
+        this(id, type, x, y, name, values, value, text, targetElementId, index,
+                fromElementId, toElementId, label, null);
+    }
+}

@@ -7,5 +7,10 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record WorkspaceState(
         Integer schemaVersion,
-        List<WorkspaceElement> elements
-) {}
+        List<WorkspaceElement> elements,
+        List<WorkspaceStep> steps
+) {
+    public WorkspaceState(Integer schemaVersion, List<WorkspaceElement> elements) {
+        this(schemaVersion, elements, null);
+    }
+}
