@@ -3,22 +3,57 @@ package com.nihal.codearena.execution;
 import com.nihal.codearena.execution.JudgeResult.CaseResult;
 import com.nihal.codearena.submission.entity.SubmissionStatus;
 import com.nihal.codearena.testcase.entity.TestCase;
-import lombok.RequiredArgsConstructor;
+import com.nihal.codearena.common.exception.TooManyRequestsException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class JudgeService {
 
     private final CodeExecutor executor;
+    private final Semaphore executionSlots;
+
+    public JudgeService(CodeExecutor executor) {
+        this(executor, 2);
+    }
+
+    @Autowired
+    public JudgeService(CodeExecutor executor, @Value("${app.runner.max-concurrent:2}") int maxConcurrent) {
+        if (maxConcurrent < 1) throw new IllegalArgumentException("At least one execution slot is required");
+        this.executor = executor;
+        this.executionSlots = new Semaphore(maxConcurrent, true);
+    }
 
     /** Throws ExecutionFailedException if the execution infrastructure fails (the caller decides about retries). */
     public JudgeResult judge(String sourceCode, List<TestCase> tests, boolean stopOnFirstFailure) {
+        try {
+            if (stopOnFirstFailure) {
+                // Queued submissions wait for capacity instead of being rejected as failed solutions.
+                executionSlots.acquire();
+            } else if (!executionSlots.tryAcquire(0, TimeUnit.SECONDS)) {
+                // The timed form respects queued workers ahead of new interactive requests.
+                throw new TooManyRequestsException("The judge is busy. Please try running samples again shortly.", 2);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ExecutionFailedException("Interrupted while waiting for execution capacity", e);
+        }
+        try {
+            return execute(sourceCode, tests, stopOnFirstFailure);
+        } finally {
+            executionSlots.release();
+        }
+    }
+
+    private JudgeResult execute(String sourceCode, List<TestCase> tests, boolean stopOnFirstFailure) {
         try (ExecutionSession session = executor.open(sourceCode)) {
 
             if (!session.isCompiled()) {

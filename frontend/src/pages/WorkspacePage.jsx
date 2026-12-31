@@ -7,6 +7,7 @@ import { workspaceApi } from '../api/workspace'
 import { useAuth } from '../auth/useAuth'
 import { Canvas } from '../workspace/Canvas'
 import { ElementEditor } from '../workspace/ElementEditor'
+import { initialSample } from '../workspace/firstSample'
 import { deleteElement, updateElement } from '../workspace/editing'
 import { createHistory, historyReducer } from '../workspace/history'
 import { MAX_ELEMENTS, createElement } from '../workspace/model'
@@ -20,9 +21,13 @@ import { ProblemStartNotice } from '../components/practice/ProblemStartNotice'
 import { Toast } from '../components/Toast'
 import '../workspace/workspace.css'
 
-function WorkspaceEditor({ slug, problem, workspace, onReload }) {
+function WorkspaceEditor({ slug, problem, workspace, sample, onReload }) {
     const { user } = useAuth()
-    const [history, dispatch] = useReducer(historyReducer, workspace.state, (state) => createHistory(normalizeDocument(state)))
+    const [saveInitialBlank, setSaveInitialBlank] = useState(false)
+    const [history, dispatch] = useReducer(historyReducer, workspace.state, (state) => {
+        const initial = normalizeDocument(state)
+        return createHistory(sample?.elements ? { ...initial, elements: sample.elements } : initial)
+    })
     const doc = history.present
     const [selectedId, setSelectedId] = useState(null)
     const elements = doc.elements
@@ -30,7 +35,7 @@ function WorkspaceEditor({ slug, problem, workspace, onReload }) {
     const [actionError, setActionError] = useState(null)
     const [toast, setToast] = useState(null)
     const dismissToast = useCallback(() => setToast(null), [])
-    const persistence = useWorkspaceSave({ userId: user.id, slug, workspace, document: doc, dragging: history.dragStart !== null })
+    const persistence = useWorkspaceSave({ userId: user.id, slug, workspace, document: doc, dragging: history.dragStart !== null, saveInitialBlank })
     const { dirty, saving, conflict, error: saveError, recovery } = persistence
     useDraftGuard(dirty || saving)
     const selected = elements.find((e) => e.id === selectedId)
@@ -87,6 +92,11 @@ function WorkspaceEditor({ slug, problem, workspace, onReload }) {
             setToast((current) => ({ id: (current?.id ?? 0) + 1, message: `${TEMPLATES[kind]} template added` }))
         } catch (err) { setToast(null); setActionError(err.message) }
     }
+    function startBlank() {
+        setSelectedId(null)
+        setSaveInitialBlank(true)
+        replaceElements([])
+    }
     function reloadSaved() { persistence.discardRecovery(); onReload() }
     let status = 'Autosave is on'
     if (recovery) status = 'Recovered draft available'
@@ -101,7 +111,11 @@ function WorkspaceEditor({ slug, problem, workspace, onReload }) {
         {toast && <Toast key={toast.id} message={toast.message} onDismiss={dismissToast} />}
         <nav className="practice-breadcrumb" aria-label="Breadcrumb"><Link to={'/problems/' + slug}>{problem.title}</Link><span>/</span><span>Workspace</span></nav>
         <PageHeading eyebrow="Give your ideas room" title="Dry-run workspace" description="Sketch your approach, trace your pointers, and pick up where you left off."><Link className="button-link secondary" to={'/problems/' + slug}><Icon name="code" size={16} />Back to editor</Link></PageHeading>
-        <ProblemStartNotice slug={slug} />
+        <ProblemStartNotice slug={slug} edited={history.edited} />
+        {editing && !conflict && sample?.elements === elements && <div className="panel ws-sample ws-sample-ready">
+            <span>Loaded Example 1. Double-click a value to edit it.</span>
+            <button className="secondary" onClick={startBlank}>Start blank</button>
+        </div>}
         <div className="ws-toolbar">
             {[['ARRAY', 'Array'], ['POINTER', 'Pointer'], ['VARIABLE', 'Variable'], ['TEXT', 'Note'], ['ARROW', 'Arrow']].map(([type, title]) => <button key={type} className="secondary" disabled={!editing || full || type === 'ARROW' && elements.filter((e) => e.type !== 'ARROW').length < 2} onClick={() => add(type)}>+ {title}</button>)}
             <button className="secondary" disabled={!editing || !history.past.length} onClick={() => dispatch({ type: 'undo' })}>Undo</button>
@@ -110,7 +124,7 @@ function WorkspaceEditor({ slug, problem, workspace, onReload }) {
             <button className="secondary" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>Discard changes</button>
             <button disabled={!dirty || saving || conflict || !!recovery || !!history.dragStart} onClick={() => persistence.save()}>{saving ? 'Saving…' : 'Save now'}</button>
         </div>
-        {recovery && <div className="banner warn"><strong>Unsaved work was recovered on this device.</strong><p>Restore your canvas, or keep the version saved on the server.</p><div className="banner-actions"><button onClick={() => { const recovered = persistence.restoreRecovery(); if (recovered) commit(recovered) }}>Restore draft</button><button className="secondary" onClick={persistence.discardRecovery}>Keep server version</button></div></div>}
+        {recovery && <div className="banner warn"><strong>Unsaved work was recovered on this device.</strong><p>Restore your canvas, or keep the version saved on the server.</p><div className="banner-actions"><button onClick={() => { const recovered = persistence.restoreRecovery(); if (recovered) dispatch({ type: 'restore', document: recovered }) }}>Restore draft</button><button className="secondary" onClick={persistence.discardRecovery}>Keep server version</button></div></div>}
         {conflict && <div className="banner warn" role="alert"><strong>This workspace was changed somewhere else.</strong><p>Autosave is paused. Your draft is kept on this device.</p><div className="banner-actions"><button className="secondary" onClick={() => setDiscarding(true)}>Discard mine and load latest</button><button className="secondary" disabled={saving} onClick={persistence.overwrite}>Overwrite with my version</button></div></div>}
         {saveError && <div className="banner problem" role="alert"><strong>{saveError.message}</strong>{Object.entries(saveError.fieldErrors).slice(0, 5).map(([field, message]) => <p key={field}>{field}: {message}</p>)}<button className="secondary" disabled={saving} onClick={() => persistence.save()}>Retry save</button></div>}
         {persistence.localError && <p className="error" role="alert">Local recovery storage is unavailable. Keep this page open until the canvas has saved to the server.</p>}
@@ -138,17 +152,22 @@ function WorkspaceEditor({ slug, problem, workspace, onReload }) {
 
 export function WorkspacePage() {
     const { slug } = useParams()
+    const { user } = useAuth()
     const [loadKey, setLoadKey] = useState(0)
     const [loaded, setLoaded] = useState({ key: null, problem: null, workspace: null, error: null })
-    const requestKey = slug + ':' + loadKey
+    const requestKey = user.id + ':' + slug + ':' + loadKey
     useEffect(() => {
         let cancelled = false
         Promise.all([problemsApi.get(slug), workspaceApi.get(slug)])
-            .then(([problem, workspace]) => { if (!cancelled) setLoaded({ key: requestKey, problem, workspace, error: null }) })
+            .then(([problem, workspace]) => {
+                if (cancelled) return
+                const sample = initialSample(workspace, user.id, slug)
+                setLoaded({ key: requestKey, problem, workspace, sample, error: null })
+            })
             .catch((error) => { if (!cancelled) setLoaded({ key: requestKey, error }) })
         return () => { cancelled = true }
-    }, [slug, requestKey])
+    }, [slug, requestKey, user.id])
     if (loaded.key !== requestKey) return <p className="muted" role="status">Loading workspace…</p>
     if (loaded.error) return <div className="narrow"><p className="error">{loaded.error instanceof ApiError && loaded.error.status === 404 ? 'Problem not found.' : describeError(loaded.error)}</p><button className="secondary" onClick={() => setLoadKey((key) => key + 1)}>Retry workspace</button><Link to="/problems">Back to problems</Link></div>
-    return <WorkspaceEditor key={requestKey} slug={slug} problem={loaded.problem} workspace={loaded.workspace} onReload={() => setLoadKey((key) => key + 1)} />
+    return <WorkspaceEditor key={requestKey} slug={slug} problem={loaded.problem} workspace={loaded.workspace} sample={loaded.sample} onReload={() => setLoadKey((key) => key + 1)} />
 }

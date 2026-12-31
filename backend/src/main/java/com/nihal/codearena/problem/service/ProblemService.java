@@ -9,6 +9,7 @@ import com.nihal.codearena.problem.dto.ProblemRequest;
 import com.nihal.codearena.problem.dto.ProblemResponse;
 import com.nihal.codearena.problem.dto.ProblemSummaryResponse;
 import com.nihal.codearena.problem.entity.Difficulty;
+import com.nihal.codearena.problem.entity.InputField;
 import com.nihal.codearena.problem.entity.Problem;
 import com.nihal.codearena.problem.repository.ProblemRepository;
 import com.nihal.codearena.submission.repository.SubmissionRepository;
@@ -71,6 +72,7 @@ public class ProblemService {
                 .slug(slug)
                 .description(request.description())
                 .difficulty(request.difficulty())
+                .inputs(InputField.checked(request.inputs()))
                 .build();
 
         Problem saved = problemRepository.save(problem);
@@ -89,6 +91,8 @@ public class ProblemService {
         }
 
         // The slug is deliberately NOT regenerated, so existing links keep working
+        // Older admin forms omit inputs. Only an explicit empty list removes the definition.
+        if (request.inputs() != null) problem.setInputs(InputField.checked(request.inputs()));
         problem.setTitle(title);
         problem.setDescription(request.description());
         problem.setDifficulty(request.difficulty());
@@ -119,7 +123,7 @@ public class ProblemService {
 
     private ProblemResponse toResponse(Problem p) {
         return new ProblemResponse(p.getId(), p.getTitle(), p.getSlug(),
-                p.getDescription(), p.getDifficulty(), p.getCreatedAt());
+                p.getDescription(), p.getDifficulty(), p.getCreatedAt(), p.getInputs());
     }
 
     private ProblemSummaryResponse toSummary(Problem p) {

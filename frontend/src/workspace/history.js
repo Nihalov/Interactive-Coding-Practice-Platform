@@ -1,7 +1,7 @@
 const HISTORY_LIMIT = 100
 
 export function createHistory(elements) {
-    return { past: [], present: elements, future: [], dragStart: null }
+    return { past: [], present: elements, future: [], dragStart: null, edited: false }
 }
 
 function changed(a, b) {
@@ -11,6 +11,7 @@ function changed(a, b) {
 function commit(state, elements, previous = state.present) {
     if (!changed(previous, elements)) return { ...state, present: elements, dragStart: null }
     return {
+        edited: true,
         past: [...state.past, previous].slice(-HISTORY_LIMIT),
         present: elements,
         future: [],
@@ -21,6 +22,8 @@ function commit(state, elements, previous = state.present) {
 /** Each applied edit or completed drag is one undo step. Saving does not change history. */
 export function historyReducer(state, action) {
     switch (action.type) {
+        case 'restore':
+            return { ...commit(state, action.document), edited: state.edited }
         case 'replace':
             return commit(state, action.elements)
         case 'document':

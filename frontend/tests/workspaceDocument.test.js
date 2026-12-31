@@ -7,6 +7,26 @@ import { computeLayout } from '../src/workspace/model.js'
 
 const initial = { schemaVersion: 1, elements: [{ id: 'arr-1', type: 'ARRAY', name: 'nums', x: 140, y: 140, values: [2, 4, 7] }], steps: [] }
 const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+
+test('initial samples, restored drafts and unchanged operations do not start practice', () => {
+    let history = createHistory(initial)
+    assert.equal(history.edited, false)
+    history = historyReducer(history, { type: 'restore', document: { ...initial, elements: [] } })
+    assert.equal(history.edited, false)
+    history = historyReducer(history, { type: 'document', document: structuredClone(history.present) })
+    assert.equal(history.edited, false)
+    history = historyReducer(history, { type: 'document', document: initial })
+    assert.equal(history.edited, true)
+    assert.equal(historyReducer(history, { type: 'undo' }).edited, true)
+})
+
+test('only a completed drag with a changed position starts practice', () => {
+    const started = historyReducer(createHistory(initial), { type: 'move-start' })
+    assert.equal(historyReducer(started, { type: 'move-end' }).edited, false)
+    const moved = historyReducer(started, { type: 'move', id: 'arr-1', x: 220, y: 120 })
+    assert.equal(moved.edited, false)
+    assert.equal(historyReducer(moved, { type: 'move-end' }).edited, true)
+})
 let stored
 beforeEach(() => {
     stored = new Map()

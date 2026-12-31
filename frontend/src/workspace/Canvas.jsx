@@ -168,6 +168,16 @@ function ArrowShape({ element, boxes }) {
     )
 }
 
+function fittedView(boxes, screen, maxZoom) {
+    if (!boxes.size) return { x: 0, y: 0, zoom: 1 }
+    const list = [...boxes.values()]
+    const x = Math.min(...list.map((b) => b.x)) - 120
+    const y = Math.min(...list.map((b) => b.y)) - 60
+    const width = Math.max(...list.map((b) => b.x + b.w)) - x + 40
+    const height = Math.max(...list.map((b) => b.y + b.h)) - y + 60
+    return { x, y, zoom: clamp(Math.min(screen.width / width, screen.height / height), 0.03, maxZoom) }
+}
+
 export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, onMoveEnd, onApply, onPointerShift, readOnly = false }) {
     const svgRef = useRef(null)
     const dragRef = useRef(null)
@@ -175,11 +185,20 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
     const [view, setView] = useState({ x: 0, y: 0, zoom: 1 })
     const [screen, setScreen] = useState({ width: 900, height: 480 })
     const boxes = useMemo(() => computeLayout(elements), [elements])
+    const initialBoxes = useRef(elements.some(e => e.id.startsWith('input-')) ? boxes : null)
     const pointer = elements.find((element) => element.id === selectedId && element.type === 'POINTER' && element.targetElementId)
     const pointerArray = pointer && elements.find((element) => element.id === pointer.targetElementId && element.type === 'ARRAY')
     const edited = editing && elements.find((e) => e.id === editing.id)
     useEffect(() => {
-        const observer = new ResizeObserver(([entry]) => setScreen({ width: Math.max(1, entry.contentRect.width), height: Math.max(1, entry.contentRect.height) }))
+        const observer = new ResizeObserver(([entry]) => {
+            const { width, height } = entry.contentRect
+            if (!width || !height) return
+            setScreen({ width, height })
+            if (initialBoxes.current) {
+                setView(fittedView(initialBoxes.current, { width, height }, 1))
+                initialBoxes.current = null
+            }
+        })
         observer.observe(svgRef.current)
         return () => observer.disconnect()
     }, [])
@@ -190,13 +209,7 @@ export function Canvas({ elements, selectedId, onSelect, onMove, onMoveStart, on
         })
     }
     function fit() {
-        if (!boxes.size) { setView({ x: 0, y: 0, zoom: 1 }); return }
-        const list = [...boxes.values()]
-        const x = Math.min(...list.map((b) => b.x)) - 100
-        const y = Math.min(...list.map((b) => b.y)) - 70
-        const width = Math.max(...list.map((b) => b.x + b.w)) - x + 70
-        const height = Math.max(...list.map((b) => b.y + b.h)) - y + 120
-        setView({ x, y, zoom: clamp(Math.min(screen.width / width, screen.height / height), 0.03, 2) })
+        setView(fittedView(boxes, screen, 2))
     }
 
     // Arrows go underneath, pointers on top. filter() makes a copy, so sort() never touches the state.

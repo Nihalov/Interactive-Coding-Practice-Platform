@@ -1,0 +1,32 @@
+[Unit]
+Description=CodeArena Spring Boot API and submission worker
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=codearena
+Group=codearena
+SupplementaryGroups=docker
+WorkingDirectory=/opt/codearena/backend
+EnvironmentFile=/etc/codearena/production.env
+StateDirectory=codearena
+StateDirectoryMode=0750
+ExecStartPre=/usr/bin/mkdir -p /var/lib/codearena/runner
+ExecStartPre=/usr/bin/docker image inspect --format={{.Id}} eclipse-temurin:21-jdk
+ExecStart=/usr/bin/java -Xms256m -Xmx1024m -Djava.io.tmpdir=/var/lib/codearena/runner -jar /opt/codearena/backend/app.jar --spring.profiles.active=prod --app.runner.mode=docker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/codearena
+
+[Install]
+WantedBy=multi-user.target

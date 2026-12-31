@@ -6,7 +6,7 @@ CodeArena is an interactive Java coding-practice platform. Users can browse prob
 
 - Registration, login, JWT authentication, role-protected admin APIs, and an admin dashboard for problem/test-case management
 - Problem browsing with case-insensitive title/slug search, difficulty filtering, sorting, and pagination
-- Opening a problem editor or dry-run workspace saves an in-progress status; judged submissions count attempts and accepted solutions mark problems solved
+- The first code change or applied workspace edit starts progress. Reading a problem, loading a sample and automatic saves do not. Judged submissions count attempts and accepted solutions mark problems solved.
 - Sample execution and asynchronous submission judging through RabbitMQ
 - Docker-isolated Java execution with CPU, memory, process, timeout, output, filesystem, and network restrictions
 - PostgreSQL persistence, Redis-backed caching and rate limiting, submission recovery, and progress statistics
@@ -156,6 +156,8 @@ Registration always creates a `USER`; there is no public admin signup or role-ch
 
 ## Dry-run workspace
 
+On a new canvas, the backend converts the first public example to editable workspace elements. No input selection is required. Numeric lists become arrays, strings become indexed characters, and scalar inputs become variables. Matrix dimensions and rows are shown separately. The backend uses the problem's input definition first and infers types from the sample and description when the definition is absent or the format does not match. Unusually large inputs can appear as notes. **Start blank** saves an empty canvas instead. Saved canvases (even empty ones) and recovery drafts take priority. Wait for autosave before refreshing.
+
 Open a problem and select **Dry-run workspace**. Add arrays, pointers, variables, notes, and connecting arrows with the toolbar. Select an element on the canvas or from the dropdown to edit its details. Click **Apply changes** in the inspector, or double-click a cell, variable, or note for a quick edit. Cell values support numbers, booleans, and text; quote a numeric string such as `"42"` to keep it as text.
 
 Select a bound pointer to show its name, index, and left/right controls at the top of the drawing area. Use those buttons or the arrow keys to move it within the array. Select an array to highlight a cell or range as **Comparing**, **Active window**, **Sorted**, or **Result**, with an optional label. Shrinking an array trims highlights and adjusts pointer indexes. Drag elements to move them; drag empty canvas space to pan. Use **Zoom in/out** and **Fit to screen** to navigate larger layouts.
@@ -164,7 +166,7 @@ Applied canvas changes automatically save after one second without editing. **Sa
 
 The canvas supports up to 500 elements within a 2 MB JSON limit. Existing saved workspaces remain compatible; no database migration is needed. Previously saved step data is retained for compatibility, but recording and replay controls are no longer part of the workspace.
 
-Click a **Two pointers**, **Sliding window**, or **Binary search** template button to append a ready-made layout to your current canvas. Existing elements are preserved, and undo removes the inserted template. These are manual tracing tools; moving pointers does not execute the Java solution.
+Click  **Two pointers**, **Sliding window**, or **Binary search** template button to append a ready-made layout to your current canvas. Existing elements are preserved, and undo removes the inserted template. These are manual tracing tools; moving pointers does not execute the Java solution.
 
 Use **Undo/Redo**, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, or Ctrl+Y for workspace changes. Each drag is one undo step. Delete/Backspace removes the selected element when not typing in a field. Deleting an element removes connected arrows and detaches its pointers; undo restores them together. Editing fields keeps the browser's normal text undo behavior.
 

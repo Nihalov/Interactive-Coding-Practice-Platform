@@ -4,7 +4,7 @@ import { describeError } from '../api/errors'
 import { workspaceApi } from '../api/workspace'
 import { clearRecovery, loadRecovery, normalizeDocument, writeRecovery } from '../workspace/document'
 
-export function useWorkspaceSave({ userId, slug, workspace, document, dragging }) {
+export function useWorkspaceSave({ userId, slug, workspace, document, dragging, saveInitialBlank = false }) {
     const [version, setVersion] = useState(workspace.version)
     const [savedJson, setSavedJson] = useState(() => JSON.stringify(normalizeDocument(workspace.state)))
     const [saving, setSaving] = useState(false)
@@ -20,7 +20,8 @@ export function useWorkspaceSave({ userId, slug, workspace, document, dragging }
     const latest = useRef(document)
     const currentVersion = useRef(version)
     const json = JSON.stringify(document)
-    const dirty = json !== savedJson
+    // A blank choice on first use needs a record too, so refresh won't re-import.
+    const dirty = json !== savedJson || (saveInitialBlank && version === null)
     useEffect(() => { latest.current = document; currentVersion.current = version }, [document, version])
 
     useEffect(() => {

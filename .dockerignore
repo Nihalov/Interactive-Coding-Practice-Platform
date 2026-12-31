@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+**/production.env
+**/node_modules
+**/dist
+**/target
+**/*.log
+backups
+Documentations
+compose.override.*
+.agents
+.codex
+.aws

@@ -33,7 +33,7 @@ public class ProgressService {
     private final ProblemRepository problemRepository;
     private final SubmissionRepository submissionRepository;
 
-    /** Opening a problem starts practice without counting a judged submission or resetting an existing result. */
+    /** The first edit starts practice without counting a judged submission or resetting an existing result. */
     @Transactional
     public void start(Long userId, String slug) {
         Problem problem = problemRepository.findBySlug(slug)

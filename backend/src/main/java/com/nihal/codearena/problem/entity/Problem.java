@@ -7,6 +7,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Entity
 @Table(name = "problems")
@@ -34,6 +35,10 @@ public class Problem {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Difficulty difficulty;
+
+    @Convert(converter = InputFieldsConverter.class)
+    @Column(name = "input_metadata", columnDefinition = "TEXT")
+    private List<InputField> inputs;
 
     @CreatedDate
     @Column(updatable = false)

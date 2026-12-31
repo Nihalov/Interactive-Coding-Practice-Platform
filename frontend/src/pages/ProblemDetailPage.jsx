@@ -27,6 +27,7 @@ function ProblemWorkspace({ slug }) {
     const [loaded, setLoaded] = useState({ key: null, problem: null, samples: [], error: null })
     const [initialDraft] = useState(() => loadDraft(slug))
     const [code, setCode] = useState(initialDraft ?? STARTER_CODE)
+    const [edited, setEdited] = useState(false)
     const [draftState, setDraftState] = useState(initialDraft === null ? 'idle' : 'restored')
     const [busy, setBusy] = useState(null)
     const [liveStatus, setLiveStatus] = useState(null)
@@ -56,6 +57,8 @@ function ProblemWorkspace({ slug }) {
 
     function handleCodeChange(value) {
         const next = value ?? ''
+        if (next === code) return
+        setEdited(true)
         setCode(next)
         setCopied(null)
         setDraftState(saveDraft(slug, next) ? 'saved' : 'failed')
@@ -65,6 +68,7 @@ function ProblemWorkspace({ slug }) {
         catch { setCopied('Copy unavailable') }
     }
     function handleReset() {
+        if (code !== STARTER_CODE) setEdited(true)
         setCode(STARTER_CODE)
         setDraftState(clearDraft(slug) ? 'idle' : 'failed')
         setResetting(false)
@@ -105,7 +109,7 @@ function ProblemWorkspace({ slug }) {
     return (
         <div className={`coding-page ${focused ? 'coding-focus' : ''}`}>
             <nav className="practice-breadcrumb" aria-label="Breadcrumb"><Link to="/problems">Problem library</Link><span>/</span><span>{problem.title}</span></nav>
-            <ProblemStartNotice slug={slug} />
+            <ProblemStartNotice slug={slug} edited={edited} />
             <header className="coding-heading"><div><h1>{problem.title}</h1><DifficultyTag value={problem.difficulty} /></div><div className="coding-links"><Link to={`/submissions?problem=${slug}`}><Icon name="activity" size={16} />My submissions</Link><Link to={`/problems/${slug}/workspace`}><Icon name="layers" size={16} />Dry-run workspace</Link></div></header>
             <div className="mobile-study-tabs" role="group" aria-label="Coding workspace view"><button aria-pressed={mobileView === 'problem'} onClick={() => setMobileView('problem')}>Problem</button><button aria-pressed={mobileView === 'code'} onClick={() => setMobileView('code')}>Code & results</button></div>
             <div className="coding-grid">

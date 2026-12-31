@@ -1,6 +1,8 @@
 package com.nihal.codearena.common.ratelimit;
 
 import com.nihal.codearena.common.exception.TooManyRequestsException;
+import com.nihal.codearena.common.exception.RateLimiterUnavailableException;
+import org.springframework.beans.factory.annotation.Value;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -24,9 +26,11 @@ public class RateLimiter {
 
     private final StringRedisTemplate redis;
     private final DefaultRedisScript<List> script;
+    private final boolean failOpen;
 
-    public RateLimiter(StringRedisTemplate redis) {
+    public RateLimiter(StringRedisTemplate redis, @Value("${app.rate-limit.fail-open:true}") boolean failOpen) {
         this.redis = redis;
+        this.failOpen = failOpen;
         this.script = new DefaultRedisScript<>(SCRIPT, List.class);
     }
 
@@ -35,6 +39,7 @@ public class RateLimiter {
         try {
             List<?> result = redis.execute(script, List.of(key), String.valueOf(window.toSeconds()));
             if (result == null || result.size() < 2) {
+                if (!failOpen) throw new RateLimiterUnavailableException(null);
                 return;
             }
             long count = ((Number) result.get(0)).longValue();
@@ -42,10 +47,11 @@ public class RateLimiter {
             if (count > limit) {
                 throw new TooManyRequestsException("Too many requests. Please try again later.", Math.max(ttl, 1));
             }
-        } catch (TooManyRequestsException e) {
+        } catch (TooManyRequestsException | RateLimiterUnavailableException e) {
             throw e;
         } catch (RuntimeException e) {
-            // Fail open: a Redis outage must not take the platform down
+            if (!failOpen) throw new RateLimiterUnavailableException(e);
+            // Development can still work during a local Redis outage.
             log.warn("Rate limiter unavailable ({}); allowing the request", e.getMessage());
         }
     }

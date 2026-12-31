@@ -6,6 +6,7 @@ import com.nihal.codearena.common.exception.RequestValidationException;
 import com.nihal.codearena.common.exception.ResourceNotFoundException;
 import com.nihal.codearena.problem.entity.Problem;
 import com.nihal.codearena.problem.repository.ProblemRepository;
+import com.nihal.codearena.testcase.repository.TestCaseRepository;
 import com.nihal.codearena.workspace.dto.SaveWorkspaceRequest;
 import com.nihal.codearena.workspace.dto.WorkspaceResponse;
 import com.nihal.codearena.workspace.dto.WorkspaceState;
@@ -35,6 +36,8 @@ public class WorkspaceService {
     private final UserRepository userRepository;
     private final WorkspaceValidator validator;
     private final ObjectMapper objectMapper;
+    private final TestCaseRepository testCases;
+    private final SampleVisualization visualization;
 
     @Transactional(readOnly = true)
     public WorkspaceResponse get(Long userId, String slug) {
@@ -42,7 +45,10 @@ public class WorkspaceService {
         return workspaceRepository.findByUserIdAndProblemId(userId, problem.getId())
                 .map(this::toResponse)
                 .orElseGet(() -> new WorkspaceResponse(null, null,
-                        new WorkspaceState(WorkspaceValidator.SCHEMA_VERSION, List.of())));
+                        new WorkspaceState(WorkspaceValidator.SCHEMA_VERSION, List.of()),
+                        testCases.findFirstByProblemIdAndSampleTrueOrderByOrderIndexAscIdAsc(problem.getId())
+                                .map(sample -> visualization.build(problem.getDescription(), sample.getInput(), problem.getInputs()))
+                                .orElseGet(List::of)));
     }
 
     @Transactional

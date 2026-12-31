@@ -14,6 +14,8 @@ public interface TestCaseRepository extends JpaRepository<TestCase, Long> {
 
     List<TestCase> findByProblemIdAndSampleTrueOrderByOrderIndexAscIdAsc(Long problemId);
 
+    Optional<TestCase> findFirstByProblemIdAndSampleTrueOrderByOrderIndexAscIdAsc(Long problemId);
+
     Optional<TestCase> findByIdAndProblemId(Long id, Long problemId);
 
     void deleteByProblemId(Long problemId);

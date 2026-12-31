@@ -8,6 +8,8 @@ desktop.ini
 
 ### Secrets / local env ###
 .env
+.env.production
+deploy/production.env
 /backups/
 /compose.override.yaml
 /compose.override.yml
