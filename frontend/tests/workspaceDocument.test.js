@@ -4,6 +4,7 @@ import { addHighlight, clearRecovery, createTemplate, draftKey, loadRecovery, mo
 import { updateElement } from '../src/workspace/editing.js'
 import { createHistory, historyReducer } from '../src/workspace/history.js'
 import { computeLayout } from '../src/workspace/model.js'
+import { rememberSample, resolveSample, sampleScope } from '../src/workspace/sampleSelection.js'
 
 const initial = { schemaVersion: 1, elements: [{ id: 'arr-1', type: 'ARRAY', name: 'nums', x: 140, y: 140, values: [2, 4, 7] }], steps: [] }
 const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -39,6 +40,27 @@ beforeEach(() => {
 afterEach(() => {
     if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor)
     else delete globalThis.localStorage
+})
+
+test('remembered examples stay scoped to the account and problem and must still be public', () => {
+    rememberSample(1, 'sum', 20)
+    assert.equal(resolveSample(1, 'sum', [10, 20]), 20)
+    assert.equal(resolveSample(1, 'sum', [10, 20], 10), 10)
+    assert.equal(resolveSample(2, 'sum', [10, 20]), 10)
+    assert.equal(resolveSample(1, 'other', [10, 20]), 10)
+    assert.equal(resolveSample(1, 'sum', [30]), 30)
+    assert.equal(resolveSample(1, 'sum', []), null)
+})
+
+test('legacy recovery migrates to the first example and stays separate from later edits', () => {
+    writeRecovery(1, 'sum', initial, 4)
+    const second = sampleScope(1, 'sum', [10, 20], 20)
+    assert.equal(loadRecovery(1, second), null)
+    const first = sampleScope(1, 'sum', [10, 20], 10)
+    writeRecovery(1, second, normalizeDocument(null), 0)
+    assert.equal(loadRecovery(1, first).baseVersion, 4)
+    assert.equal(loadRecovery(1, second).baseVersion, 0)
+    assert.equal(loadRecovery(1, 'sum'), null)
 })
 
 test('older workspace documents load with an empty step list', () => {

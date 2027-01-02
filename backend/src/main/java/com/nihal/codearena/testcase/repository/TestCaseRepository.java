@@ -14,7 +14,10 @@ public interface TestCaseRepository extends JpaRepository<TestCase, Long> {
 
     List<TestCase> findByProblemIdAndSampleTrueOrderByOrderIndexAscIdAsc(Long problemId);
 
-    Optional<TestCase> findFirstByProblemIdAndSampleTrueOrderByOrderIndexAscIdAsc(Long problemId);
+    @Query("select t.id from TestCase t where t.problem.id = :problemId and t.sample = true order by t.orderIndex, t.id")
+    List<Long> publicSampleIds(@Param("problemId") Long problemId);
+
+    Optional<TestCase> findByIdAndProblemIdAndSampleTrue(Long id, Long problemId);
 
     Optional<TestCase> findByIdAndProblemId(Long id, Long problemId);
 

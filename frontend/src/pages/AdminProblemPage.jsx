@@ -28,6 +28,7 @@ export function AdminNewProblemPage() {
 }
 
 function ExistingProblem({ slug }) {
+    const [sample, setSample] = useState('')
     const navigate = useNavigate()
     const [refresh, setRefresh] = useState(0)
     const [loaded, setLoaded] = useState({ key: null, problem: null, error: null })
@@ -76,13 +77,13 @@ function ExistingProblem({ slug }) {
             <div className="admin-editor-main">
             <section className="panel admin-section" id="problem-details" aria-labelledby="problem-details-heading">
                 <div className="editor-section-heading"><span className="section-number">01</span><div><h2 id="problem-details-heading">Problem details</h2><p className="muted">The URL stays the same when you change the title.</p></div></div>
-                <ProblemForm problem={problem} onSave={async (body) => {
+                <ProblemForm problem={problem} sample={sample} onSave={async (body) => {
                     const saved = await adminApi.updateProblem(problem.id, body)
                     setLoaded((prev) => ({ ...prev, problem: saved }))
                     return saved
                 }} />
             </section>
-            <TestCaseManager key={problem.id} problemId={problem.id} />
+            <TestCaseManager key={problem.id} problemId={problem.id} onSample={setSample} />
             <details className="panel admin-section admin-delete-section" id="danger-zone">
                 <summary><Icon name="trash" size={17} />Danger zone<span>Permanent changes</span></summary>
                 <section aria-labelledby="delete-problem-heading">

@@ -70,7 +70,7 @@ function preview(text) {
     return text === '' ? '(empty)' : text.length > 180 ? `${text.slice(0, 180)}…` : text
 }
 
-export function TestCaseManager({ problemId }) {
+export function TestCaseManager({ problemId, onSample }) {
     const [refresh, setRefresh] = useState(0)
     const [loaded, setLoaded] = useState({ key: null, items: [], error: null })
     const [editing, setEditing] = useState(null)
@@ -92,6 +92,8 @@ export function TestCaseManager({ problemId }) {
     }, [problemId, requestKey])
 
     const loading = loaded.key !== requestKey
+    const sampleInput = loaded.items.find(item => item.sample)?.input ?? ''
+    useEffect(() => { onSample?.(sampleInput) }, [sampleInput, onSample])
     const activeCase = loaded.items.find((item) => item.id === editing)
     const samples = loaded.items.filter((item) => item.sample).length
     const visibleItems = loaded.items.filter((item) => filter === 'all' || (filter === 'sample' ? item.sample : !item.sample))

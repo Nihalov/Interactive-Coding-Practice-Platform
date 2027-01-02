@@ -147,6 +147,14 @@ Problem edits keep the existing slug/URL. Deleting a problem requires confirmati
 
 Registration always creates a `USER`; there is no public admin signup or role-changing control. If an existing account's role is changed through database administration, log out and log in again to obtain a JWT containing its new role.
 
+### Workspace input configuration
+
+In **Admin**, create or edit a problem and expand **Input configuration**. Add parameters manually or apply suggestions based on the first public sample. For a new problem, paste temporary input to generate suggestions. Check the suggested names, types and line numbers before saving. Choose **Use automatic detection** and save to clear a configuration.
+
+Number input lines from 1. Integers, numbers and booleans can share a line. Strings and arrays use a whole line each. A matrix takes all remaining lines. For example, define two integers called rows and cols on line 1 and a matrix called grid on line 2.
+
+The admin-only `POST /api/problems/workspace/preview` endpoint uses the same parser as the learner workspace. Editing preview text does not change test cases, save a workspace or start progress. Hidden tests are excluded from suggestions.
+
 ## Important development notes
 
 - Never use `app.runner.mode=local` with untrusted code. The default Docker mode is required for normal development.
@@ -155,6 +163,12 @@ Registration always creates a `USER`; there is no public admin signup or role-ch
 - Container data stays in Docker volumes when stopped. The original PostgreSQL container uses its existing volume; Compose installations use separate named volumes.
 
 ## Dry-run workspace
+
+**Reset input** restores the selected public example's original values, names and deleted input elements in one undoable edit. Moving an element or adding a note alone does not enable the button. Reset keeps your layout, notes and custom structures. If an array becomes shorter, pointers and highlights are adjusted to fit. Apply any pending edits before resetting.
+
+Use **Sample input** to switch between public examples. Each example saves its applied edits separately. Switching waits for any pending save and pauses on errors or conflicts. Apply inspector edits before switching. The browser remembers the last example per account and problem. Opening or switching examples does not start practice.
+
+Existing single-canvas work is associated with the first public example. Problems without samples keep a blank practice space. The workspace API lists visible IDs at `GET /api/problems/{slug}/workspace/samples`. The workspace GET and PUT accept an optional `sampleId` query parameter and default to the first public example. Canvases share the existing JSON column and have separate draft keys and version checks. No database schema change is needed for the selector.
 
 On a new canvas, the backend converts the first public example to editable workspace elements. No input selection is required. Numeric lists become arrays, strings become indexed characters, and scalar inputs become variables. Matrix dimensions and rows are shown separately. The backend uses the problem's input definition first and infers types from the sample and description when the definition is absent or the format does not match. Unusually large inputs can appear as notes. **Start blank** saves an empty canvas instead. Saved canvases (even empty ones) and recovery drafts take priority. Wait for autosave before refreshing.
 

@@ -1,6 +1,7 @@
 import { api } from './client.js'
 
 export const adminApi = {
+    previewInputs: (body) => api('/api/problems/workspace/preview', { method: 'POST', body }),
     createProblem: (body) => api('/api/problems', { method: 'POST', body }),
     updateProblem: (id, body) => api(`/api/problems/${id}`, { method: 'PUT', body }),
     deleteProblem: (id) => api(`/api/problems/${id}`, { method: 'DELETE' }),

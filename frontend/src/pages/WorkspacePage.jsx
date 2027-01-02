@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ApiError } from '../api/client'
+import { rememberSample, resolveSample, sampleScope } from '../workspace/sampleSelection'
 import { describeError } from '../api/errors'
 import { problemsApi } from '../api/problems'
 import { workspaceApi } from '../api/workspace'
@@ -8,6 +8,7 @@ import { useAuth } from '../auth/useAuth'
 import { Canvas } from '../workspace/Canvas'
 import { ElementEditor } from '../workspace/ElementEditor'
 import { initialSample } from '../workspace/firstSample'
+import { inputChanges, resetInput } from '../workspace/resetInput'
 import { deleteElement, updateElement } from '../workspace/editing'
 import { createHistory, historyReducer } from '../workspace/history'
 import { MAX_ELEMENTS, createElement } from '../workspace/model'
@@ -21,7 +22,7 @@ import { ProblemStartNotice } from '../components/practice/ProblemStartNotice'
 import { Toast } from '../components/Toast'
 import '../workspace/workspace.css'
 
-function WorkspaceEditor({ slug, problem, workspace, sample, onReload }) {
+function WorkspaceEditor({ slug, problem, workspace, sample, ids, sampleId, draftScope, onReload, onSelectSample }) {
     const { user } = useAuth()
     const [saveInitialBlank, setSaveInitialBlank] = useState(false)
     const [history, dispatch] = useReducer(historyReducer, workspace.state, (state) => {
@@ -35,14 +36,35 @@ function WorkspaceEditor({ slug, problem, workspace, sample, onReload }) {
     const [actionError, setActionError] = useState(null)
     const [toast, setToast] = useState(null)
     const dismissToast = useCallback(() => setToast(null), [])
-    const persistence = useWorkspaceSave({ userId: user.id, slug, workspace, document: doc, dragging: history.dragStart !== null, saveInitialBlank })
+    const persistence = useWorkspaceSave({ userId: user.id, slug, sampleId, draftScope, workspace, document: doc, dragging: history.dragStart !== null, saveInitialBlank })
     const { dirty, saving, conflict, error: saveError, recovery } = persistence
+    const [pending, setPending] = useState(null)
+    useEffect(() => {
+        if (pending !== null && !dirty && !saving && !conflict && !saveError) onSelectSample(pending)
+    }, [pending, dirty, saving, conflict, saveError, onSelectSample])
+    function switchSample(id) {
+        if (!dirty && !saving) return onSelectSample(id)
+        setPending(id)
+        if (!saving) persistence.save()
+    }
     useDraftGuard(dirty || saving)
     const selected = elements.find((e) => e.id === selectedId)
     const editing = !recovery
     const full = elements.length >= MAX_ELEMENTS
     const commit = useCallback((document) => dispatch({ type: 'document', document }), [])
     const replaceElements = useCallback((next) => commit({ ...doc, elements: next }), [commit, doc])
+    const changes = history.dragStart ? null : inputChanges(elements, workspace.initialElements)
+    function restoreInput() {
+        try {
+            const restored = resetInput(elements, changes)
+            replaceElements(restored)
+            if (!restored.some(e => e.id === selectedId)) setSelectedId(null)
+            setActionError(null)
+            setToast(current => ({ id: (current?.id ?? 0) + 1, message: 'Sample input restored. Undo to revert.' }))
+        } catch (err) {
+            setActionError(err.message)
+        }
+    }
     const removeSelected = useCallback(() => {
         if (!selectedId || !editing) return
         replaceElements(deleteElement(doc.elements, selectedId))
@@ -112,8 +134,23 @@ function WorkspaceEditor({ slug, problem, workspace, sample, onReload }) {
         <nav className="practice-breadcrumb" aria-label="Breadcrumb"><Link to={'/problems/' + slug}>{problem.title}</Link><span>/</span><span>Workspace</span></nav>
         <PageHeading eyebrow="Give your ideas room" title="Dry-run workspace" description="Sketch your approach, trace your pointers, and pick up where you left off."><Link className="button-link secondary" to={'/problems/' + slug}><Icon name="code" size={16} />Back to editor</Link></PageHeading>
         <ProblemStartNotice slug={slug} edited={history.edited} />
+        {!!ids.length && <div className="ws-examples">
+            <label>Sample input
+                <select value={sampleId} disabled={!!recovery || conflict || !!history.dragStart}
+                    onChange={event => switchSample(Number(event.target.value))}>
+                    {ids.map((id, i) => <option value={id} key={id}>Example {i + 1}</option>)}
+                </select>
+            </label>
+            <button type="button" className="secondary" disabled={!editing || !changes || conflict || pending !== null}
+                title="Restore the selected example’s input values and deleted inputs" onClick={restoreInput}>
+                <Icon name="refresh" size={15} /> Reset input
+            </button>
+            <span className="muted" role="status">{pending !== null
+                ? <>{saveError || conflict ? 'Resolve the save issue to switch.' : 'Saving before switching…'} <button type="button" className="secondary" onClick={() => setPending(null)}>Cancel switch</button></>
+                : 'Each example has its own canvas.'}</span>
+        </div>}
         {editing && !conflict && sample?.elements === elements && <div className="panel ws-sample ws-sample-ready">
-            <span>Loaded Example 1. Double-click a value to edit it.</span>
+            <span>Loaded Example {ids.indexOf(sampleId) + 1}. Double-click a value to edit it.</span>
             <button className="secondary" onClick={startBlank}>Start blank</button>
         </div>}
         <div className="ws-toolbar">
@@ -150,24 +187,36 @@ function WorkspaceEditor({ slug, problem, workspace, sample, onReload }) {
     </div>
 }
 
+function SampleWorkspaces({ userId, slug }) {
+    const [selected, setSelected] = useState(null)
+    const [loadKey, setLoadKey] = useState(0)
+    const [loaded, setLoaded] = useState({})
+    const requestKey = String(selected) + ':' + loadKey
+    useEffect(() => {
+        let cancelled = false
+        async function load() {
+            const [problem, ids] = await Promise.all([problemsApi.get(slug), workspaceApi.samples(slug)])
+            if (cancelled) return
+            const sampleId = resolveSample(userId, slug, ids, selected)
+            const workspace = await workspaceApi.get(slug, sampleId)
+            if (cancelled) return
+            const draftScope = sampleScope(userId, slug, ids, sampleId)
+            const sample = initialSample(workspace, userId, draftScope)
+            rememberSample(userId, slug, sampleId)
+            setLoaded({ key: requestKey, problem, workspace, sample, sampleId, ids, draftScope })
+        }
+        load().catch(error => { if (!cancelled) setLoaded({ key: requestKey, error }) })
+        return () => { cancelled = true }
+    }, [slug, requestKey, userId, selected])
+    if (loaded.key !== requestKey) return <p className="muted" role="status">Loading workspace.</p>
+    if (loaded.error) return <div className="narrow"><p className="error">{describeError(loaded.error)}</p><button onClick={() => setLoadKey(key => key + 1)}>Retry workspace</button><Link to="/problems">Back to problems</Link></div>
+    return <WorkspaceEditor key={requestKey} slug={slug} problem={loaded.problem} workspace={loaded.workspace}
+        sample={loaded.sample} ids={loaded.ids} sampleId={loaded.sampleId} draftScope={loaded.draftScope}
+        onSelectSample={setSelected} onReload={() => setLoadKey(key => key + 1)} />
+}
+
 export function WorkspacePage() {
     const { slug } = useParams()
     const { user } = useAuth()
-    const [loadKey, setLoadKey] = useState(0)
-    const [loaded, setLoaded] = useState({ key: null, problem: null, workspace: null, error: null })
-    const requestKey = user.id + ':' + slug + ':' + loadKey
-    useEffect(() => {
-        let cancelled = false
-        Promise.all([problemsApi.get(slug), workspaceApi.get(slug)])
-            .then(([problem, workspace]) => {
-                if (cancelled) return
-                const sample = initialSample(workspace, user.id, slug)
-                setLoaded({ key: requestKey, problem, workspace, sample, error: null })
-            })
-            .catch((error) => { if (!cancelled) setLoaded({ key: requestKey, error }) })
-        return () => { cancelled = true }
-    }, [slug, requestKey, user.id])
-    if (loaded.key !== requestKey) return <p className="muted" role="status">Loading workspace…</p>
-    if (loaded.error) return <div className="narrow"><p className="error">{loaded.error instanceof ApiError && loaded.error.status === 404 ? 'Problem not found.' : describeError(loaded.error)}</p><button className="secondary" onClick={() => setLoadKey((key) => key + 1)}>Retry workspace</button><Link to="/problems">Back to problems</Link></div>
-    return <WorkspaceEditor key={requestKey} slug={slug} problem={loaded.problem} workspace={loaded.workspace} sample={loaded.sample} onReload={() => setLoadKey((key) => key + 1)} />
+    return <SampleWorkspaces key={user.id + ':' + slug} userId={user.id} slug={slug} />
 }

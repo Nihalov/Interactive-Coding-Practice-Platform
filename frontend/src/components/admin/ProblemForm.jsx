@@ -3,9 +3,11 @@ import { FormError } from './FormError'
 import { Icon } from './Icon'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useDraftGuard } from '../../hooks/useDraftGuard'
+import { InputConfiguration } from './InputConfiguration'
+import { validateInputs } from './inputFields'
 
-export function ProblemForm({ problem, onSave, onSaved }) {
-    const [draft, setDraft] = useState(() => ({ title: problem?.title ?? '', description: problem?.description ?? '', difficulty: problem?.difficulty ?? 'EASY' }))
+export function ProblemForm({ problem, sample = '', onSave, onSaved }) {
+    const [draft, setDraft] = useState(() => ({ title: problem?.title ?? '', description: problem?.description ?? '', difficulty: problem?.difficulty ?? 'EASY', inputs: problem?.inputs ?? [] }))
     const [baseline, setBaseline] = useState(draft)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState(null)
@@ -26,6 +28,8 @@ export function ProblemForm({ problem, onSave, onSaved }) {
         event.preventDefault()
         if (busy) return
         const invalid = {}
+        const inputIssue = validateInputs(draft.inputs)
+        if (inputIssue) invalid.inputs = inputIssue
         if (!/[A-Za-z0-9]/.test(draft.title.trim())) invalid.title = 'Add a title containing a letter or number.'
         if (draft.title.length > 150) invalid.title = 'Keep the title within 150 characters.'
         if (!draft.description.trim()) invalid.description = 'Add a problem statement before saving.'
@@ -40,7 +44,9 @@ export function ProblemForm({ problem, onSave, onSaved }) {
         setSaved(false)
         try {
             const body = { ...draft, title: draft.title.trim() }
-            const result = await onSave(body)
+            const payload = { ...body }
+            if (JSON.stringify(body.inputs) === JSON.stringify(baseline.inputs)) delete payload.inputs
+            const result = await onSave(payload)
             setDraft(body)
             setBaseline(body)
             markClean()
@@ -89,6 +95,8 @@ export function ProblemForm({ problem, onSave, onSaved }) {
                     <p id="statement-help" className="hint">Include the task, input/output format, and constraints. Formatting and line breaks are preserved as plain text.</p>
                     <details className="statement-preview"><summary><Icon name="external" size={16} />Preview statement</summary><div className="statement-text">{draft.description || 'Your problem statement will appear here.'}</div></details>
                     </div>
+                    <InputConfiguration fields={draft.inputs} sample={sample} description={draft.description}
+                        issue={issues.inputs} onChange={inputs => change('inputs', inputs)} />
                 </div>
                 <FormError error={error} fields={false} />
                 <div className="admin-savebar">

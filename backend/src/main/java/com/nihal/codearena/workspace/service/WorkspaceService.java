@@ -21,7 +21,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.LinkedHashMap;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -40,56 +41,83 @@ public class WorkspaceService {
     private final SampleVisualization visualization;
 
     @Transactional(readOnly = true)
-    public WorkspaceResponse get(Long userId, String slug) {
+    public List<Long> sampleIds(String slug) {
+        return testCases.publicSampleIds(findProblem(slug).getId());
+    }
+
+    private record Selection(Long first, Long selected) {}
+
+    private Selection selection(Problem problem, Long sampleId) {
+        var ids = testCases.publicSampleIds(problem.getId());
+        if (sampleId != null && !ids.contains(sampleId))
+            throw new ResourceNotFoundException("Sample not found");
+        Long first = ids.isEmpty() ? null : ids.getFirst();
+        return new Selection(first, sampleId == null ? first : sampleId);
+    }
+
+    @Transactional(readOnly = true)
+    public WorkspaceResponse get(Long userId, String slug, Long sampleId) {
         Problem problem = findProblem(slug);
-        return workspaceRepository.findByUserIdAndProblemId(userId, problem.getId())
-                .map(this::toResponse)
-                .orElseGet(() -> new WorkspaceResponse(null, null,
-                        new WorkspaceState(WorkspaceValidator.SCHEMA_VERSION, List.of()),
-                        testCases.findFirstByProblemIdAndSampleTrueOrderByOrderIndexAscIdAsc(problem.getId())
-                                .map(sample -> visualization.build(problem.getDescription(), sample.getInput(), problem.getInputs()))
-                                .orElseGet(List::of)));
+        Selection selection = selection(problem, sampleId);
+        var row = workspaceRepository.findByUserIdAndProblemId(userId, problem.getId());
+        var saved = row.map(w -> readBook(w, selection.first()).canvas(selection.selected()));
+        var sample = java.util.Optional.ofNullable(selection.selected())
+                .flatMap(id -> testCases.findByIdAndProblemIdAndSampleTrue(id, problem.getId()));
+        // Keep the public input separate from the user's saved edits for undoable resets.
+        return new WorkspaceResponse(saved.map(Canvas::version).orElse(null),
+                saved.isPresent() ? row.get().getUpdatedAt() : null,
+                saved.map(Canvas::state).orElseGet(() -> new WorkspaceState(WorkspaceValidator.SCHEMA_VERSION, List.of())),
+                sample.map(t -> visualization.build(problem.getDescription(), t.getInput(), problem.getInputs()))
+                        .orElseGet(List::of));
     }
 
     @Transactional
-    public WorkspaceResponse save(Long userId, String slug, SaveWorkspaceRequest request) {
+    public WorkspaceResponse save(Long userId, String slug, Long sampleId, SaveWorkspaceRequest request) {
         Problem problem = findProblem(slug);
-
+        Selection selection = selection(problem, sampleId);
         validator.validate(request.state());
-        String json = serialize(request.state());
-        if (json.length() > MAX_JSON_CHARS) {
+        if (serialize(request.state()).length() > MAX_JSON_CHARS) {
             throw new RequestValidationException("Workspace is too large",
                     Map.of("state", "must be smaller than " + (MAX_JSON_CHARS / 1000) + " KB"));
         }
-
-        Optional<Workspace> existing = workspaceRepository.findByUserIdAndProblemId(userId, problem.getId());
-
+        Workspace row = workspaceRepository.findByUserIdAndProblemId(userId, problem.getId())
+                .orElseGet(() -> Workspace.builder().user(userRepository.getReferenceById(userId))
+                        .problem(problem).build());
+        Book book = readBook(row, selection.first());
+        Canvas saved = book.put(selection.selected(), request);
+        row.setStateJson(objectMapper.writeValueAsString(book));
         try {
-            if (existing.isEmpty()) {
-                // Creating: the client must say "I believe none exists" with version null
-                if (request.version() != null) {
-                    throw new ConflictException(STALE_MESSAGE);
-                }
-                Workspace created = Workspace.builder()
-                        .user(userRepository.getReferenceById(userId))
-                        .problem(problem)
-                        .stateJson(json)
-                        .build();
-                return toResponse(workspaceRepository.saveAndFlush(created));
-            }
-
-            Workspace workspace = existing.get();
-            // Friendly check first; the @Version column is the real guard against a race
-            if (!workspace.getVersion().equals(request.version())) {
-                throw new ConflictException(STALE_MESSAGE);
-            }
-            workspace.setStateJson(json);
-            return toResponse(workspaceRepository.saveAndFlush(workspace));
-
+            Workspace updated = workspaceRepository.saveAndFlush(row);
+            return new WorkspaceResponse(saved.version(), updated.getUpdatedAt(), saved.state());
         } catch (ObjectOptimisticLockingFailureException | DataIntegrityViolationException e) {
-            // Two saves raced: the loser lands here
             throw new ConflictException(STALE_MESSAGE);
         }
+    }
+
+    // Hibernate protects the whole JSON write. Each browser draft tracks only its own canvas version.
+    record Canvas(long version, WorkspaceState state) {}
+    record Book(Map<String, Canvas> canvases) {
+        Canvas canvas(Long id) { return canvases.get(id == null ? "blank" : id.toString()); }
+
+        Canvas put(Long id, SaveWorkspaceRequest request) {
+            Canvas prior = canvas(id);
+            if (!Objects.equals(prior == null ? null : prior.version(), request.version()))
+                throw new ConflictException(STALE_MESSAGE);
+            Canvas next = new Canvas(prior == null ? 0 : prior.version() + 1, request.state());
+            canvases.put(id == null ? "blank" : id.toString(), next);
+            return next;
+        }
+    }
+
+    Book readBook(Workspace row, Long first) {
+        var book = new Book(new LinkedHashMap<>());
+        if (row.getStateJson() == null) return book;
+        var root = objectMapper.readTree(row.getStateJson());
+        if (root.has("canvases")) return objectMapper.treeToValue(root, Book.class);
+        // Existing single-canvas documents belong to the first example.
+        var state = objectMapper.treeToValue(root, WorkspaceState.class);
+        book.canvases().put(first == null ? "blank" : first.toString(), new Canvas(row.getVersion(), state));
+        return book;
     }
 
     private Problem findProblem(String slug) {
@@ -105,12 +133,4 @@ public class WorkspaceService {
         }
     }
 
-    private WorkspaceResponse toResponse(Workspace w) {
-        try {
-            WorkspaceState state = objectMapper.readValue(w.getStateJson(), WorkspaceState.class);
-            return new WorkspaceResponse(w.getVersion(), w.getUpdatedAt(), state);
-        } catch (RuntimeException e) {
-            throw new IllegalStateException("Stored workspace " + w.getId() + " could not be read", e);
-        }
-    }
 }

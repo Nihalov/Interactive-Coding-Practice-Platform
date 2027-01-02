@@ -19,9 +19,11 @@ afterEach(() => {
 })
 
 const problem = { title: 'A Plus B', description: 'Read two numbers.', difficulty: 'EASY' }
+const preview = { input: '4 5', description: problem.description, inputs: [{ name: 'nums', type: 'ARRAY', line: 1 }] }
 const hiddenCase = { input: '  1 2\n', expectedOutput: '3\n', sample: false }
 
 for (const [name, method, path, body, request] of [
+    ['preview workspace inputs', 'POST', '/api/problems/workspace/preview', preview, () => adminApi.previewInputs(preview)],
     ['create problem', 'POST', '/api/problems', problem, () => adminApi.createProblem(problem)],
     ['update problem', 'PUT', '/api/problems/5', problem, () => adminApi.updateProblem(5, problem)],
     ['delete problem', 'DELETE', '/api/problems/5', undefined, () => adminApi.deleteProblem(5)],

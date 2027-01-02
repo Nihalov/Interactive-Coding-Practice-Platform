@@ -18,15 +18,19 @@ export function AdminDashboardPage() {
     const page = Math.max(0, Number.parseInt(params.get('page') ?? '0', 10) || 0)
     const sort = SORT_OPTIONS.some((item) => item.value === params.get('sort')) ? params.get('sort') : 'id,desc'
     const size = [10, 25, 50].includes(Number(params.get('size'))) ? Number(params.get('size')) : 10
-    const requestKey = `${difficulty}:${page}:${size}:${sort}:${refresh}`
+    const searchText = params.get('q') ?? ''
+    const query = searchText.trim()
+    const requestKey = JSON.stringify([difficulty, query, page, size, sort, refresh])
 
     useEffect(() => {
         let cancelled = false
-        problemsApi.list({ difficulty, page, size, sort })
-            .then((data) => { if (!cancelled) setLoaded({ key: requestKey, data, error: null }) })
-            .catch((error) => { if (!cancelled) setLoaded({ key: requestKey, data: null, error }) })
-        return () => { cancelled = true }
-    }, [difficulty, page, size, sort, requestKey])
+        const timer = setTimeout(() => {
+            problemsApi.list({ difficulty, q: query, page, size, sort })
+                .then((data) => { if (!cancelled) setLoaded({ key: requestKey, data, error: null }) })
+                .catch((error) => { if (!cancelled) setLoaded({ key: requestKey, data: null, error }) })
+        }, query ? 200 : 0)
+        return () => { cancelled = true; clearTimeout(timer) }
+    }, [difficulty, query, page, size, sort, requestKey])
 
     useEffect(() => {
         let cancelled = false
@@ -38,6 +42,14 @@ export function AdminDashboardPage() {
             .catch((error) => { if (!cancelled) setCounts({ key: refresh, values: null, error }) })
         return () => { cancelled = true }
     }, [refresh])
+
+    function search(value) {
+        const next = new URLSearchParams(params)
+        next.delete('page')
+        if (value) next.set('q', value)
+        else next.delete('q')
+        setParams(next, { replace: true })
+    }
 
     function filter(value) {
         const next = new URLSearchParams(params)
@@ -97,6 +109,11 @@ export function AdminDashboardPage() {
                     <button className="secondary compact-button" onClick={() => setRefresh((n) => n + 1)} disabled={loading}><Icon name="refresh" size={16} />Refresh catalog</button>
                 </div>
                 <div className="catalog-toolbar">
+                <label className="catalog-search">
+                    <Icon name="search" size={17} />
+                    <input type="search" aria-label="Search problems by title or slug" placeholder="Search by title or slug"
+                        value={searchText} onChange={event => search(event.target.value)} />
+                </label>
                 <div className="filter-bar admin-filters" role="group" aria-label="Filter problems by difficulty">
                     {['', ...DIFFICULTIES].map((value) => (
                         <button key={value || 'all'} className={value === difficulty ? 'active' : ''}
@@ -114,6 +131,12 @@ export function AdminDashboardPage() {
                 </div>
                 {loading ? <div role="status"><span className="sr-only">Loading problems…</span><div className="catalog-skeleton" aria-hidden="true">{[0, 1, 2, 3, 4].map((id) => <div key={id}><span /><span /><span /></div>)}</div></div> : loaded.error ? (
                     <><FormError error={loaded.error} /><button className="secondary" onClick={() => setRefresh((n) => n + 1)}>Retry problems</button></>
+                ) : query && !loaded.data.content.length ? (
+                    <div className="admin-empty" role="status">
+                        <h3>No matching problems</h3>
+                        <p className="muted">Try a different title or slug{difficulty ? ' or change the difficulty' : ''}.</p>
+                        <button className="secondary" onClick={() => search('')}>Clear search</button>
+                    </div>
                 ) : loaded.data.content.length === 0 ? (
                     <div className="admin-empty">
                         <div className="empty-icon"><Icon name="book" size={30} /></div>
